@@ -3,7 +3,10 @@ services:
     image: surrealdb/surrealdb:${SURREALDB_IMAGE_TAG:-v3.3.4}
     command: start --log info --user ${SURREALDB_USER:-root} --pass ${SURREALDB_PASSWORD:-root} memory
     environment:
-      # Files (`DEFINE BUCKET`, `f"..."`) are experimental; the file tests need them.
-      SURREAL_CAPS_ALLOW_EXPERIMENTAL: files
+      # Passed through from the shell when set, and left out otherwise. Before
+      # SurrealDB 4.0 the file tests need `SURREAL_CAPS_ALLOW_EXPERIMENTAL=files`;
+      # 4.0 has files without it and refuses to start when it is given.
+      # scripts/test-integration.sh sets it from SURREALDB_IMAGE_TAG.
+      - SURREAL_CAPS_ALLOW_EXPERIMENTAL
     ports:
       - "${SURREALDB_PORT:-8000}:8000"

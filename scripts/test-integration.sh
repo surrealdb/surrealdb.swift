@@ -22,6 +22,14 @@ export SURREALDB_AUTH_LEVEL="${SURREALDB_AUTH_LEVEL:-root}"
 export SURREALDB_NAMESPACE="${SURREALDB_NAMESPACE:-test}"
 export SURREALDB_NAME="${SURREALDB_NAME:-test}"
 
+# Files (`DEFINE BUCKET`, `f"..."`) are experimental before SurrealDB 4.0, and
+# the file tests need them. From 4.0 they need no flag, and the server refuses
+# to start when it is given. Takes a version as `surreal version` prints it
+# ("3.3.4 for macos on aarch64") or an image tag ("v3.3.4", "nightly").
+needs_files_capability() {
+  [[ "$1" =~ ^v?[0-3]([.[:space:]]|$) ]]
+}
+
 cleanup() {
   if [[ "$START_MODE" == "docker" ]] && command -v docker >/dev/null 2>&1; then
     docker compose -f docker-compose.integration.yml down -v
@@ -51,6 +59,12 @@ wait_for_surreal() {
 }
 
 start_docker() {
+  # The compose file passes SURREAL_CAPS_ALLOW_EXPERIMENTAL through when set.
+  if needs_files_capability "${SURREALDB_IMAGE_TAG:-v3.3.4}"; then
+    export SURREAL_CAPS_ALLOW_EXPERIMENTAL=files
+  else
+    unset SURREAL_CAPS_ALLOW_EXPERIMENTAL
+  fi
   docker compose -f docker-compose.integration.yml up -d --wait
   START_MODE="docker"
 }
@@ -85,8 +99,14 @@ start_local_surreal() {
   fi
 
   mkdir -p .build
-  # Files (`DEFINE BUCKET`, `f"..."`) are experimental; the file tests need them.
-  SURREAL_CAPS_ALLOW_EXPERIMENTAL=files "${surreal_bin}" start --log info --user "${SURREALDB_USER}" --pass "${SURREALDB_PASSWORD}" memory --bind "${SURREALDB_BIND_HOST}:${SURREALDB_PORT}" > .build/surrealdb.log 2>&1 &
+  local version
+  version="$("${surreal_bin}" version 2>/dev/null | grep -E '^[0-9]+\.' | head -n 1 || true)"
+  if needs_files_capability "$version"; then
+    export SURREAL_CAPS_ALLOW_EXPERIMENTAL=files
+  else
+    unset SURREAL_CAPS_ALLOW_EXPERIMENTAL
+  fi
+  "${surreal_bin}" start --log info --user "${SURREALDB_USER}" --pass "${SURREALDB_PASSWORD}" memory --bind "${SURREALDB_BIND_HOST}:${SURREALDB_PORT}" > .build/surrealdb.log 2>&1 &
   SURREAL_PID="$!"
   START_MODE="local"
 }

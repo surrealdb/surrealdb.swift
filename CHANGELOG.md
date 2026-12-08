@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Changed
-- CI runs every integration test against a version matrix: SurrealDB 3.3.4 (pinned) and the nightly build. `scripts/test-integration.sh` takes the server binary from `SURREALDB_BIN`.
+- CI runs every integration test against a version matrix: SurrealDB 3.3.4 and 4.0.2 (pinned) and the nightly build. `scripts/test-integration.sh` takes the server binary from `SURREALDB_BIN`.
 - The README's installation snippet now points at the current release.
 - Over WebSocket, `set(_:value:)` and `unset(_:)` now define and remove the parameter on the server (`let`/`unset`), so SurrealQL the server evaluates on its own, such as functions and permission clauses, sees it. Variables are re-defined after a reconnect and copied into forked sessions. HTTP still sends them with each query.
 - The CBOR decoder refuses what SurrealDB 4.0 refuses, rather than guessing: tags 0, 9 and 13 (datetimes, UUIDs and durations as text; servers send tags 12, 37 and 14), unknown tags, integers outside `Int64` (they used to become a `Double`), map keys that aren't strings or that repeat, NONE with a payload, range bounds outside tags 50 and 51, record id keys other than an int, string, UUID, array, object or range, decimals beyond 96 bits or 28 places, datetimes outside the years -262143 to 262142, points without two coordinates, and polygons without a ring. Sets drop duplicates, as the server does.
@@ -28,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `merge(recordID:with:as:)` and `merge(_:with:where:)` merge fields into records; `patch(recordID:_:as:)` applies JSON Patch operations (`SurrealPatchOperation`).
 - `relate(_:_:_:content:as:)` creates edges, from one record to another or from each record in one list to each in another.
 - Record ranges: `SurrealRecordRange` with `select(range:as:)`, `merge(range:with:as:)` and `delete(range:as:)`. `SurrealRange` can be built from Swift `Int64` ranges (`1...10`, `1..<10`, `5...`, `..<5`, `...5`).
-- File references: `SurrealValue.file(SurrealFileRef)` for SurrealDB's file values (`f"bucket:/key"`, CBOR tag 55), which used to fail to decode. `SurrealFileRef` fields in Codable types map to it. The integration scripts start the server with the experimental `files` capability.
+- File references: `SurrealValue.file(SurrealFileRef)` for SurrealDB's file values (`f"bucket:/key"`, CBOR tag 55), which used to fail to decode. `SurrealFileRef` fields in Codable types map to it. The integration scripts start a server older than 4.0 with the experimental `files` capability; 4.0 has files without it.
 - Live queries survive a reconnect: the client re-issues each query it started with `live(_:)`, with its bindings, after replaying the session, and the same `AsyncStream` carries on under the new query id. Streams used to finish on any drop.
 - `liveOf(_:as:)` attaches a stream to a live query that's already running, such as one started with a raw `LIVE SELECT`.
 - `SurrealDSL.liveDiff(_:where:)` builds a `LIVE SELECT DIFF`, whose events decode to `[SurrealPatchOperation]`. `SurrealPatchOperation` is now `Decodable` and gains `.change(path:value:)` for SurrealDB's text diffs.

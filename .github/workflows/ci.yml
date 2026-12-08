@@ -40,6 +40,9 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
+                # No 4.0 release: the surrealdb-protocol runner at the pinned
+                # tag starts every server with the experimental `files`
+                # capability, which a 4.0 release refuses to start with.
                 surrealdb:
                     - v3.3.4
                     - nightly
@@ -77,10 +80,11 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                # Pinned: bump deliberately when a new 3.x ships, rather than
-                # tracking "latest" and having CI change under us.
+                # Pinned: bump deliberately when a new 3.x or 4.x ships, rather
+                # than tracking "latest" and having CI change under us.
                 surrealdb:
                     - v3.3.4
+                    - v4.0.2
                     - nightly
         steps:
             - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd

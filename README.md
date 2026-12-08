@@ -807,7 +807,7 @@ let value = try SurrealValue.fromEncodable(myStruct)
 let person = try value.decode(Person.self)
 ```
 
-`SurrealFileRef` fields in your models encode and decode as file values. Files are an experimental server feature: start the server with `--allow-experimental files` (or `SURREAL_CAPS_ALLOW_EXPERIMENTAL=files`) and define a bucket with `DEFINE BUCKET`.
+`SurrealFileRef` fields in your models encode and decode as file values. Define a bucket with `DEFINE BUCKET`. Before SurrealDB 4.0, files are an experimental server feature: start the server with `--allow-experimental files` (or `SURREAL_CAPS_ALLOW_EXPERIMENTAL=files`). 4.0 has them without the flag, and refuses to start when it is given.
 
 ---
 
@@ -1149,7 +1149,7 @@ Integration environment variables:
 | `SURREALDB_PASSWORD` | _(unset)_ | If unset, sign-in is skipped. |
 | `SURREALDB_AUTH_LEVEL` | `root` | One of `root`, `namespace` / `ns`, `database` / `db`. |
 
-`./scripts/test-integration.sh` starts a server and runs every `integration_` test against it. Set `SURREALDB_BIN` to test a particular `surreal` binary (this runs it locally even when Docker is available), or `SURREALDB_IMAGE_TAG` to choose the Docker image. CI runs the suite against SurrealDB 3.3.4 and the nightly build. Tests that need `cbor.2` skip when the server doesn't negotiate it.
+`./scripts/test-integration.sh` starts a server and runs every `integration_` test against it. Set `SURREALDB_BIN` to test a particular `surreal` binary (this runs it locally even when Docker is available), or `SURREALDB_IMAGE_TAG` to choose the Docker image. CI runs the suite against SurrealDB 3.3.4, 4.0.2 and the nightly build. Tests that need `cbor.2` skip when the server doesn't negotiate it.
 
 ### Conformance
 
@@ -1160,7 +1160,7 @@ The CBOR codec is checked against the shared test vectors and scenarios in [surr
 ./scripts/test-conformance.sh           # the scenarios; needs bun and a surreal binary (SURREAL_BIN)
 ```
 
-`test-conformance.sh` builds `Conformance/Driver`, which answers the runner's JSON-lines protocol through this SDK's public API, and fails on any failure not listed in `Conformance/known-failures.txt`. CI runs both against SurrealDB 3.3.4 and the nightly build.
+`test-conformance.sh` builds `Conformance/Driver`, which answers the runner's JSON-lines protocol through this SDK's public API, and fails on any failure not listed in `Conformance/known-failures.txt`. CI runs both against SurrealDB 3.3.4 and the nightly build; the runner at this release can't start a 4.0 release, which refuses the experimental `files` capability it passes.
 
 ---
 
