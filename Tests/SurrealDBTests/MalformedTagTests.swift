@@ -39,6 +39,35 @@ func malformedTags_surfaceThroughTheEnvelope() throws {
     #expect(throws: SurrealError.self) { try CBORSurrealCodec.decodeRPCEnvelope(data) }
 }
 
+@Test
+func duplicateKeys_areFoundWhereverAndHoweverTheyAreSpelled() throws {
+    func scan(_ bytes: [UInt8]) throws { try CBORStructure.checkDuplicateKeys(Data(bytes)) }
+    let a: [UInt8] = [0x61, 0x61], b: [UInt8] = [0x61, 0x62]
+
+    // {"a": 1, "a": 2}, on its own, nested, and of indefinite length.
+    #expect(throws: SurrealError.self) { try scan([0xA2] + a + [1] + a + [2]) }
+    #expect(throws: SurrealError.self) { try scan([0xA1, 0x61, 0x78, 0xA2] + a + [1] + a + [2]) }
+    #expect(throws: SurrealError.self) { try scan([0xBF] + a + [1] + a + [2, 0xFF]) }
+    // {"ab": 1, (_ "a", "b"): 2}: the same key, sent in chunks.
+    #expect(throws: SurrealError.self) { try scan([0xA2, 0x62, 0x61, 0x62, 1, 0x7F] + a + b + [0xFF, 2]) }
+    // A map cut short.
+    #expect(throws: SurrealError.self) { try scan([0xA2] + a) }
+
+    // {"a": {"a": 1}, "b": {"a": "a"}}: a key may recur in another map, and as a value.
+    try scan([0xA2] + a + [0xA1] + a + [1] + b + [0xA1] + a + a)
+    // Keys of byte strings are the decoder's to refuse.
+    try scan([0xA2, 0x41, 0x61, 1, 0x41, 0x61, 2])
+
+    // 300 keys, too many to compare one by one.
+    var large: [UInt8] = [0xB9, 0x01, 0x2C]
+    for index in 0..<299 {
+        let key = Array("k\(index)".utf8)
+        large += [0x60 + UInt8(key.count)] + key + [0]
+    }
+    try scan(large + [0x62, 0x6B, 0x6B, 0])
+    #expect(throws: SurrealError.self) { try scan(large + [0x62, 0x6B, 0x37, 0]) }
+}
+
 /// A minimal CBOR WebSocket server: answers `version`, and every other
 /// request with `null` except `query`, which gets one row, or a malformed UUID tag when the
 /// SQL is `BAD`. The SQL `NOTIFY` first sends the live query in its `id`

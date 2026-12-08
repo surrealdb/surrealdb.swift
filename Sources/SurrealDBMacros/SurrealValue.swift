@@ -463,9 +463,7 @@ public indirect enum SurrealValue: Sendable, Hashable, Codable {
     }
 
     package static func iso8601Fractional(_ date: Date) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter.string(from: date)
+        ISO8601Formatters.shared.string(from: date)
     }
 
     /// `-?digits[.digits][e[+-]digits]`.
@@ -533,6 +531,34 @@ public indirect enum SurrealValue: Sendable, Hashable, Codable {
     /// One or more `<digits><unit>` parts, e.g. `1h30m`.
     static func isDurationText(_ text: String) -> Bool {
         text.range(of: #"^([0-9]+(ns|us|µs|ms|s|m|h|d|w|y))+$"#, options: .regularExpression) != nil
+    }
+}
+
+/// The ISO 8601 formatters, made once: one costs far more to create than to
+/// use. Nothing promises that a formatter can be used from two threads at
+/// once, so a lock keeps each call to itself.
+final class ISO8601Formatters: @unchecked Sendable {
+    static let shared = ISO8601Formatters()
+
+    private let lock = NSLock()
+    private let fractional = ISO8601DateFormatter()
+    private let whole = ISO8601DateFormatter()
+
+    private init() {
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    }
+
+    func string(from date: Date) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return fractional.string(from: date)
+    }
+
+    /// RFC 3339, with or without fractional seconds.
+    func date(from text: String) -> Date? {
+        lock.lock()
+        defer { lock.unlock() }
+        return fractional.date(from: text) ?? whole.date(from: text)
     }
 }
 

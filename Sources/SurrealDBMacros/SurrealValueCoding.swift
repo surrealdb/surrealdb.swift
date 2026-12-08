@@ -787,11 +787,6 @@ extension SurrealValue {
 
     /// Parses RFC 3339 with or without fractional seconds.
     package static func parseISO8601(_ text: String) -> Date? {
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractional.date(from: text) {
-            return date
-        }
-        return ISO8601DateFormatter().date(from: text)
+        ISO8601Formatters.shared.date(from: text)
     }
 }
