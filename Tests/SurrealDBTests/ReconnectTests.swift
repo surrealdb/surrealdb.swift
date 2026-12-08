@@ -63,6 +63,37 @@ func integration_wsReconnectsOnceAfterDrop() async throws {
 }
 
 @Test
+func integration_wsSendsARequestOnlyOnTheSocketItWasMeantFor() async throws {
+    guard IntegrationEnv.canProxy else { return }
+
+    let proxy = TCPProxy(upstream: IntegrationEnv.host)
+    try await proxy.start()
+    defer { proxy.shutdown() }
+
+    let engine = WebSocketRPCEngine(
+        endpoint: try Endpoint.normalizedRPCURL(from: "ws://127.0.0.1:\(proxy.port)"),
+        clientOptions: .init(),
+        wsOptions: .init(reconnectBaseDelay: 0.05),
+        codec: makeWireCodec(.cbor, offersCBOR2: true)
+    )
+    try await engine.connect()
+    defer { Task { await engine.close() } }
+    let first = try #require(await engine.connectionIdentity())
+
+    proxy.dropConnections()
+    #expect(await eventually { await engine.connectionIdentity().map { $0 != first } ?? false })
+    let second = try #require(await engine.connectionIdentity())
+
+    // The new socket has none of the session a caller of the first set up.
+    func ping(on connection: Int) async throws -> RPCResponseEnvelope {
+        let request = RPCRequest(id: UUID().uuidString, method: "ping", params: nil, session: nil, txn: nil)
+        return try await engine.send(request, session: SessionContext(), onConnection: connection)
+    }
+    await #expect(throws: SurrealError.self) { _ = try await ping(on: first) }
+    #expect(try await ping(on: second).error == nil)
+}
+
+@Test
 func integration_wsReconnectStopsAfterMaxAttempts() async throws {
     guard IntegrationEnv.canProxy else { return }
 

@@ -11,6 +11,10 @@ actor SurrealClientCore {
     private var refusedTokens: [SessionID?: RPCErrorObject] = [:]
     private var reconnectReplayTask: Task<Void, Never>?
     private var activeReplay: Task<Void, Never>?
+    /// The connection the sessions were last sent to. Requests go to that
+    /// connection only: a socket that replaced it holds none of their state
+    /// until a replay has put it there.
+    private var sessionConnection: Int?
     /// Open live streams, by a local token that stays the same when a
     /// reconnect gives the query a new server id.
     private var liveSubscriptions: [UUID: LiveSubscription] = [:]
@@ -61,6 +65,7 @@ actor SurrealClientCore {
         do {
             try await engine.connect()
             connection = await liveEngine?.connectionIdentity()
+            sessionConnection = connection
             // Subscribe before anything else awaits: a reconnect during the
             // version check or session setup below would otherwise be
             // dropped, leaving the new socket without the session.
@@ -104,7 +109,7 @@ actor SurrealClientCore {
                 for await _ in reconnects {
                     guard let self else { return }
                     let connection = await liveEngine.connectionIdentity()
-                    await self.beginReplay()
+                    await self.beginReplay(on: connection)
                     // close() during the replay has already reported
                     // .disconnected; don't override it.
                     guard !Task.isCancelled, await self.isConnected else { return }
@@ -254,15 +259,29 @@ actor SurrealClientCore {
     /// reconnect replay, re-attaching must not depend on lookup state).
     private func sendAttach(_ id: SessionID) async throws {
         let request = RPCRequest(id: UUID().uuidString.lowercased(), method: "attach", params: nil, session: id.rawValue.uuidString, txn: nil)
-        let envelope = try await engine.send(request, session: rootSession)
+        let envelope = try await transmit(request, session: rootSession)
         if let error = envelope.error {
             throw SurrealError.serverError(error)
         }
     }
 
+    /// Hands a request to the engine, for the connection the sessions were
+    /// last sent to when the engine tells its connections apart.
+    private func transmit(_ request: RPCRequest, session context: SessionContext) async throws -> RPCResponseEnvelope {
+        if let sessionConnection, let liveEngine = engine as? any LiveRPCEngine {
+            return try await liveEngine.send(request, session: context, onConnection: sessionConnection)
+        }
+        return try await engine.send(request, session: context)
+    }
+
     // MARK: - Reconnect replay
 
-    private func beginReplay() async {
+    private func beginReplay(on connection: Int?) async {
+        // Changed in one step with the gate below: the replay's requests go
+        // to the new connection, and everyone else's wait for the replay.
+        if let connection {
+            sessionConnection = connection
+        }
         let task = Task { [weak self] in
             guard let self else { return }
             await self.replayAllSessions()
@@ -710,8 +729,11 @@ actor SurrealClientCore {
     }
 
     func rpc(_ method: String, params: [SurrealValue]? = nil, session: SessionID?, txn: UUID? = nil, anonymous: Bool = false) async throws -> SurrealValue {
-        if let activeReplay {
-            await activeReplay.value
+        // Another replay may have begun by the time one has been waited for.
+        var waited: Task<Void, Never>?
+        while let replay = activeReplay, replay != waited {
+            await replay.value
+            waited = replay
         }
         // Signed out by the server, not by the caller: running the request
         // without the authority the caller expects would hide that.
@@ -741,7 +763,7 @@ actor SurrealClientCore {
             txn: txn?.uuidString.lowercased()
         )
 
-        let envelope = try await engine.send(request, session: context)
+        let envelope = try await transmit(request, session: context)
 
         if let error = envelope.error {
             throw SurrealError.serverError(error)

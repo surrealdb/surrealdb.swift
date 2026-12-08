@@ -207,6 +207,13 @@ actor WebSocketRPCEngine: LiveRPCEngine, SessionCapableRPCEngine {
         }
     }
 
+    func send(_ request: RPCRequest, session: SessionContext, onConnection identity: Int) async throws -> RPCResponseEnvelope {
+        guard generation == identity else {
+            throw SurrealError.notConnected
+        }
+        return try await send(request, session: session)
+    }
+
     /// Methods that change the connection's server-side state. If one times
     /// out or is cancelled, the server may still apply it after the client
     /// has given up and kept its old idea of that state.
@@ -406,7 +413,10 @@ actor WebSocketRPCEngine: LiveRPCEngine, SessionCapableRPCEngine {
     }
 
     private func rawSend(_ data: Data, requestID: String) async throws {
-        guard connected, let task else {
+        // A request given up on since it was queued (its socket dropped, it
+        // timed out or was cancelled) isn't written to whichever socket is
+        // open now.
+        guard connected, let task, pending[requestID] != nil else {
             throw SurrealError.notConnected
         }
 

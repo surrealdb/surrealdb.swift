@@ -25,6 +25,16 @@ private actor MockSessionEngine: LiveRPCEngine, SessionCapableRPCEngine {
     func connect() async throws {}
     func close() async {}
 
+    private var identity = 0
+    func connectionIdentity() async -> Int? { identity }
+    /// A new socket, which the core hears of only with `fireReconnect()`.
+    func replaceSocket() { identity += 1 }
+
+    func send(_ request: RPCRequest, session: SessionContext, onConnection identity: Int) async throws -> RPCResponseEnvelope {
+        guard identity == self.identity else { throw SurrealError.notConnected }
+        return try await send(request, session: session)
+    }
+
     private var reconnectDuring: String?
 
     func failNext(_ method: String) { failingMethods.insert(method) }
@@ -331,6 +341,27 @@ func core_aTokenRefusedAfterAReconnectFailsTheSessionsCallsUntilItAuthenticatesA
 
     try await core.authenticate("fresh", session: nil)
     #expect(try await core.queryRaw("RETURN 1;", bindings: [:], session: nil).count == 1)
+}
+
+@Test
+func core_noRequestReachesANewSocketBeforeItsReplay() async throws {
+    let engine = MockSessionEngine()
+    let core = SurrealClientCore(engine: engine, sessionContext: SessionContext(namespace: "ns", database: "db"))
+    try await core.connect()
+    try await waitUntil { await engine.hasSubscriber() }
+
+    // The socket is back, and the core has yet to hear of it: the server
+    // would run this query in no namespace at all.
+    await engine.replaceSocket()
+    await #expect(throws: SurrealError.self) {
+        _ = try await core.queryRaw("RETURN 1;", bindings: [:], session: nil)
+    }
+    #expect(await engine.count(of: "query") == 0)
+
+    await engine.fireReconnect()
+    try await waitUntil { await engine.count(of: "use") == 2 }
+    #expect(try await core.queryRaw("RETURN 1;", bindings: [:], session: nil).count == 1)
+    #expect(await engine.methods().suffix(2) == ["use", "query"])
 }
 
 @Test

@@ -34,6 +34,12 @@ protocol LiveRPCEngine: RPCEngine {
     /// Runs `action` only if `identity` is still the open connection, with
     /// no chance for a drop to land between the check and the action.
     func ifConnectionIs(_ identity: Int, _ action: @Sendable () -> Void) async
+
+    /// Sends `request` on connection `identity` only. Once another socket has
+    /// taken its place this throws `SurrealError.notConnected`: the new
+    /// socket holds none of the caller's session until a replay has put it
+    /// there.
+    func send(_ request: RPCRequest, session: SessionContext, onConnection identity: Int) async throws -> RPCResponseEnvelope
 }
 
 extension LiveRPCEngine {
@@ -41,6 +47,10 @@ extension LiveRPCEngine {
 
     func ifConnectionIs(_ identity: Int, _ action: @Sendable () -> Void) async {
         if await connectionIdentity() == identity { action() }
+    }
+
+    func send(_ request: RPCRequest, session: SessionContext, onConnection identity: Int) async throws -> RPCResponseEnvelope {
+        try await send(request, session: session)
     }
 }
 
