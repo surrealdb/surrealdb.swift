@@ -41,6 +41,9 @@ protocol WireCodec: Sendable {
     /// The `id` of a message `decodeEnvelope` couldn't read, if it can be
     /// found without decoding the rest.
     func requestID(in data: Data) -> String?
+    /// The live query a notification `decodeEnvelope` couldn't read is for,
+    /// if it can be found without decoding the record it carries.
+    func liveQueryID(in data: Data) -> UUID?
 }
 
 extension WireCodec {
@@ -127,6 +130,17 @@ struct CBORWireCodec: WireCodec {
         }
         return id
     }
+
+    func liveQueryID(in data: Data) -> UUID? {
+        guard case .map(let message)? = try? CBORSerialization.cbor(from: data),
+              case .map(let notification)? = message[.utf8String("result")],
+              let id = notification[.utf8String("id")],
+              case .uuid(let queryID)? = try? CBORSurrealCodec.fromCBOR(id, dialect: dialect)
+        else {
+            return nil
+        }
+        return queryID
+    }
 }
 
 struct JSONWireCodec: WireCodec {
@@ -148,6 +162,12 @@ struct JSONWireCodec: WireCodec {
     func requestID(in data: Data) -> String? {
         let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         return object?["id"] as? String
+    }
+
+    func liveQueryID(in data: Data) -> UUID? {
+        let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let notification = object?["result"] as? [String: Any]
+        return (notification?["id"] as? String).flatMap(UUID.init(uuidString:))
     }
 }
 

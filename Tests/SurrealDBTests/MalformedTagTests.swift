@@ -41,7 +41,8 @@ func malformedTags_surfaceThroughTheEnvelope() throws {
 
 /// A minimal CBOR WebSocket server: answers `version`, and every other
 /// request with `null` except `query`, which gets one row, or a malformed UUID tag when the
-/// SQL is `BAD`.
+/// SQL is `BAD`. The SQL `NOTIFY` first sends the live query in its `id`
+/// binding a notification holding a tag no client knows.
 private final class FakeSurreal: @unchecked Sendable {
     private let queue = DispatchQueue(label: "fake-surreal")
     private var listener: NWListener?
@@ -79,13 +80,28 @@ private final class FakeSurreal: @unchecked Sendable {
     private func receive(on connection: NWConnection) {
         connection.receiveMessage { [weak self] data, _, _, error in
             guard let self, error == nil else { return }
-            if let data, let reply = try? self.reply(to: data) {
+            for message in [data.flatMap { try? self.notification(for: $0) }, data.flatMap { try? self.reply(to: $0) }] {
+                guard let message else { continue }
                 let metadata = NWProtocolWebSocket.Metadata(opcode: .binary)
                 let context = NWConnection.ContentContext(identifier: "reply", metadata: [metadata])
-                connection.send(content: reply, contentContext: context, completion: .idempotent)
+                connection.send(content: message, contentContext: context, completion: .idempotent)
             }
             self.receive(on: connection)
         }
+    }
+
+    private func notification(for data: Data) throws -> Data? {
+        guard case .map(let request) = try CBORSerialization.cbor(from: data),
+              case .array(let params)? = request[.utf8String("params")], params.first == .utf8String("NOTIFY"),
+              case .map(let bindings)? = params.last
+        else { return nil }
+        var notification = CBOR.Map()
+        notification[.utf8String("id")] = bindings[.utf8String("id")]
+        notification[.utf8String("action")] = .utf8String("CREATE")
+        notification[.utf8String("result")] = .tagged(CBOR.Tag(rawValue: 250), .utf8String("x"))
+        var message = CBOR.Map()
+        message[.utf8String("result")] = .map(notification)
+        return try CBORSerialization.data(from: .map(message))
     }
 
     private func reply(to data: Data) throws -> Data {
@@ -134,6 +150,33 @@ func malformedTags_aBadReplyFailsOnlyItsRequest() async throws {
     // Same connection, still working.
     let rows = try await client.queryRaw("GOOD", bindings: [:])
     #expect(rows.first?.result == .int(1))
+    #expect(server.connections == 1)
+}
+
+@Test
+func malformedTags_aBadNotificationEndsOnlyItsLiveStream() async throws {
+    let server = FakeSurreal()
+    try await server.start()
+    defer { server.stop() }
+
+    let client = try SurrealClient(endpoint: "ws://127.0.0.1:\(server.port)", websocketOptions: .init(reconnectEnabled: false))
+    try await client.connect()
+    defer { Task { await client.close() } }
+
+    let queryID = UUID()
+    let stream = try await client.liveOf(queryID, as: SurrealValue.self)
+    _ = try await client.queryRaw("NOTIFY", bindings: ["id": .uuid(queryID)])
+
+    // Nothing stands in for the record that couldn't be read: the stream
+    // is over...
+    let delivered = try await withTimeout(seconds: 5) {
+        var count = 0
+        for await _ in stream { count += 1 }
+        return count
+    }
+    #expect(delivered == 0)
+    // ...on a connection that still works.
+    #expect(try await client.queryRaw("GOOD", bindings: [:]).first?.result == .int(1))
     #expect(server.connections == 1)
 }
 

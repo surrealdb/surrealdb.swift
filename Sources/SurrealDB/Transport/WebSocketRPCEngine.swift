@@ -502,9 +502,17 @@ actor WebSocketRPCEngine: LiveRPCEngine, SessionCapableRPCEngine {
                 takePending(id)?.resume(throwing: error as? SurrealError ?? SurrealError.invalidResponse("Couldn't decode the reply: \(error)"))
                 return
             }
+            // Likewise a notification (say, of a record holding a kind of
+            // value this client doesn't know): it ends its own live stream,
+            // rather than leave out a change without a word.
+            if let queryID = codec.liveQueryID(in: data) {
+                dropBuffered(queryID)
+                liveContinuations.removeValue(forKey: queryID)?.finish()
+                return
+            }
             // A message that can't be matched to anything might have been any
-            // reply or notification: treat the connection as broken rather
-            // than leave its request waiting.
+            // reply: treat the connection as broken rather than leave its
+            // request waiting.
             throw error
         }
 

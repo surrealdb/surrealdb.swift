@@ -639,6 +639,8 @@ To stop listening, cancel the task iterating the stream, or let go of every refe
 
 If the WebSocket drops and reconnects, the client re-issues every live query it started with `live(_:)` and keeps the same stream going. Notifications sent while the connection was down are lost, and the server gives the re-issued query a new id, so `event.queryID` changes. If the reconnect fails for good, the streams finish.
 
+A stream also finishes, without a `.killed` event, when a notification arrives that the SDK can't decode, such as one for a record holding a kind of value added by a server newer than the SDK. Nothing is delivered in that record's place, the live query is killed on the server, and the connection and its other streams carry on.
+
 #### Diffs
 
 `SurrealDSL.liveDiff` streams the change to each record as patch operations instead of the whole record:
