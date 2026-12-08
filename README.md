@@ -7,7 +7,7 @@ A Swift SDK for [SurrealDB](https://surrealdb.com) with full async/await support
 ## Requirements
 
 - Swift 6.1+
-- SurrealDB 3.x (CI tests 3.3.4 and the nightly build)
+- SurrealDB 3.x or 4.x (CI tests 3.3.4, 4.0.2 and the nightly build)
 
 ## Platforms
 
