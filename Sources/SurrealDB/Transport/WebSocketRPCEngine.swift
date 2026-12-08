@@ -82,7 +82,7 @@ actor WebSocketRPCEngine: LiveRPCEngine, SessionCapableRPCEngine {
             do {
                 try await self.establishSocket()
             } catch {
-                await self.connectAttemptFailed()
+                self.connectAttemptFailed()
                 throw error
             }
         }

@@ -281,7 +281,7 @@ final class Driver {
                     handles.append(.string(handle))
                 } else {
                     let handle = handle("session")
-                    sessions[handle] = try await connected().session(id: id)
+                    sessions[handle] = try connected().session(id: id)
                     handles.append(.string(handle))
                 }
             }
