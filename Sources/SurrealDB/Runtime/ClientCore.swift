@@ -40,6 +40,12 @@ actor SurrealClientCore {
     }
 
     func connect() async throws {
+        // Connected, on a socket that is up: there is nothing to set up, and
+        // doing it again would report .connecting and re-apply the session
+        // to a connection that already has it.
+        if isConnected, let liveEngine = engine as? any LiveRPCEngine, await liveEngine.connectionIdentity() != nil {
+            return
+        }
         // Connected again only once this attempt succeeds.
         isConnected = false
         let closes = closeCount

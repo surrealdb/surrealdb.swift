@@ -72,6 +72,9 @@ actor WebSocketRPCEngine: LiveRPCEngine, SessionCapableRPCEngine {
         if let pendingConnect {
             return try await join(pendingConnect)
         }
+        // The socket is up: opening another would close this one under the
+        // requests in flight on it.
+        guard !connected else { return }
         closedByClient = false
         reconnectTask?.cancel()
         reconnectTask = nil
