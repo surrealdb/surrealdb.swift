@@ -54,7 +54,8 @@ func duplicateKeys_areFoundWhereverAndHoweverTheyAreSpelled() throws {
     #expect(throws: SurrealError.self) { try scan([0xA2] + a) }
 
     // {"a": {"a": 1}, "b": {"a": "a"}}: a key may recur in another map, and as a value.
-    try scan([0xA2] + a + [0xA1] + a + [1] + b + [0xA1] + a + a)
+    // Written out in full: not every Swift 6 compiler can type-check a `+` chain this long.
+    try scan([0xA2, 0x61, 0x61, 0xA1, 0x61, 0x61, 1, 0x61, 0x62, 0xA1, 0x61, 0x61, 0x61, 0x61])
     // Keys of byte strings are the decoder's to refuse.
     try scan([0xA2, 0x41, 0x61, 1, 0x41, 0x61, 2])
 
