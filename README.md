@@ -1173,14 +1173,14 @@ Integration environment variables:
 
 ### Conformance
 
-The CBOR codec is checked against the shared test vectors and scenarios in [surrealdb-protocol](https://github.com/surrealdb/surrealdb-protocol), pinned to release v0.14.0. Nothing from that repository is copied here: a script checks out the tag into `.build/surrealdb-protocol`.
+The CBOR codec is checked against the shared test vectors and scenarios in [surrealdb-protocol](https://github.com/surrealdb/surrealdb-protocol), pinned to release v0.14.0 by its commit. Nothing from that repository is copied here: a script checks out that commit into `.build/surrealdb-protocol`.
 
 ```sh
 ./scripts/fetch-surrealdb-protocol.sh   # then `swift test` runs the CBOR vectors too
 ./scripts/test-conformance.sh           # the scenarios; needs bun and a surreal binary (SURREAL_BIN)
 ```
 
-`test-conformance.sh` builds `Conformance/Driver`, which answers the runner's JSON-lines protocol through this SDK's public API, and fails on any failure not listed in `Conformance/known-failures.txt`. CI runs both against SurrealDB 3.3.4 and the nightly build; the runner at this release can't start a 4.0 release, which refuses the experimental `files` capability it passes.
+`test-conformance.sh` builds `Conformance/Driver`, which answers the runner's JSON-lines protocol through this SDK's public API, and fails on any failure not listed in `Conformance/known-failures.txt`. The driver speaks plain `cbor` unless `SURREALDB_CONFORMANCE_CBOR2=1` has it offer `cbor.2`, as a client does by default. CI runs the scenarios both ways against SurrealDB 3.3.4, 4.0.2 and the nightly build.
 
 ---
 

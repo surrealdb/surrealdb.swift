@@ -4,16 +4,17 @@
 # scenarios stay in that repository; nothing from it is committed here.
 set -euo pipefail
 
+# The commit of release v0.14.0: a commit can't be moved the way a tag can.
 # Bump with ConformanceVectors.pinnedVersion and .github/workflows/ci.yml.
-tag="${SURREALDB_PROTOCOL_TAG:-v0.14.0}"
+commit="${SURREALDB_PROTOCOL_COMMIT:-46cef3eeab5922b526440f7d89c7ef47e6621518}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 dest="${SURREALDB_PROTOCOL_DIR:-$root/.build/surrealdb-protocol}"
 
-if [ -d "$dest/.git" ]; then
-    git -C "$dest" fetch --quiet --depth 1 origin "refs/tags/$tag:refs/tags/$tag"
-    git -C "$dest" -c advice.detachedHead=false checkout --quiet "$tag"
-else
-    mkdir -p "$(dirname "$dest")"
-    git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$tag" https://github.com/surrealdb/surrealdb-protocol.git "$dest"
+if [ ! -d "$dest/.git" ]; then
+    mkdir -p "$dest"
+    git -C "$dest" init --quiet
+    git -C "$dest" remote add origin https://github.com/surrealdb/surrealdb-protocol.git
 fi
-echo "surrealdb-protocol $tag at $dest"
+git -C "$dest" fetch --quiet --depth 1 origin "$commit"
+git -C "$dest" -c advice.detachedHead=false checkout --quiet "$commit"
+echo "surrealdb-protocol $commit at $dest"

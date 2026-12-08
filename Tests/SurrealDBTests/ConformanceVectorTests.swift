@@ -9,7 +9,7 @@ import Testing
 /// cbor2.yaml), checked against the codec as spec/README.md describes.
 ///
 /// The vectors aren't copied into this repository. `scripts/fetch-surrealdb-protocol.sh`
-/// checks out the pinned tag into `.build/surrealdb-protocol`, and CI does the
+/// checks out the pinned release into `.build/surrealdb-protocol`, and CI does the
 /// same; set `SURREALDB_PROTOCOL_DIR` to use another checkout. Without one
 /// these tests are skipped, unless `SURREALDB_PROTOCOL_DIR` is set, in which
 /// case a missing file fails them.
@@ -43,7 +43,7 @@ struct ConformanceVectorTests {
         }
     }
 
-    @Test("The checkout is the pinned tag", .enabled(if: ConformanceVectors.available))
+    @Test("The checkout is the pinned release", .enabled(if: ConformanceVectors.available))
     func pinnedTag() throws {
         let version = try String(contentsOf: ConformanceVectors.directory.appendingPathComponent("package.json"), encoding: .utf8)
         #expect(version.contains("\"version\": \"\(ConformanceVectors.pinnedVersion)\""))
@@ -96,7 +96,7 @@ struct ConformanceVector: Sendable, CustomTestStringConvertible {
 
 enum ConformanceVectors {
     /// The surrealdb-protocol release these tests are pinned to. Bump it
-    /// together with the tag in scripts/fetch-surrealdb-protocol.sh and
+    /// together with the commit in scripts/fetch-surrealdb-protocol.sh and
     /// .github/workflows/ci.yml.
     static let pinnedVersion = "0.14.0"
 

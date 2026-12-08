@@ -1,6 +1,7 @@
 # Conformance scenarios this SDK fails today, as "<transport> <scenario>".
 # scripts/test-conformance.sh fails on any failure not listed here, and on a
-# listed one that passes.
+# listed one that passes. A third word, "cbor.2", lists the failure only for a
+# run that offers cbor.2 (SURREALDB_CONFORMANCE_CBOR2=1).
 
 # An /import refused with an HTTP error (403 when the route is denied, 400
 # without OPTION IMPORT) surfaces as SurrealError.httpError, without the
@@ -14,3 +15,8 @@ http import-needs-option-import
 # 1969-12-31T23:59:59.999999999Z reads back as 1970-01-01T00:00:00Z.
 ws query-values-survive-the-full-stack
 http query-values-survive-the-full-stack
+
+# The scenario expects SurrealDB 4.0's sized numbers widened, as plain cbor
+# carries them. cbor.2 keeps their width, and the driver reports it.
+ws query-sized-numbers-widen-over-plain-cbor cbor.2
+http query-sized-numbers-widen-over-plain-cbor cbor.2

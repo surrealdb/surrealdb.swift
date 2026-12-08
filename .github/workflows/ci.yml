@@ -6,11 +6,14 @@ on:
         branches:
             - "**"
 
+permissions:
+    contents: read
+
 env:
-    # The surrealdb-protocol release whose vectors and conformance scenarios
-    # the tests run. Bump with ConformanceVectors.pinnedVersion and
-    # scripts/fetch-surrealdb-protocol.sh.
-    SURREALDB_PROTOCOL_TAG: v0.14.0
+    # The commit of the surrealdb-protocol release (v0.14.0) whose vectors and
+    # conformance scenarios the tests run. Bump with
+    # ConformanceVectors.pinnedVersion and scripts/fetch-surrealdb-protocol.sh.
+    SURREALDB_PROTOCOL_COMMIT: 46cef3eeab5922b526440f7d89c7ef47e6621518
 
 jobs:
     unit-tests:
@@ -18,11 +21,11 @@ jobs:
         runs-on: macos-15
         steps:
             - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-            - name: Check out surrealdb-protocol ${{ env.SURREALDB_PROTOCOL_TAG }}
+            - name: Check out surrealdb-protocol
               uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
               with:
                   repository: surrealdb/surrealdb-protocol
-                  ref: ${{ env.SURREALDB_PROTOCOL_TAG }}
+                  ref: ${{ env.SURREALDB_PROTOCOL_COMMIT }}
                   path: surrealdb-protocol
             - name: Select Xcode
               run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
@@ -40,19 +43,23 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                # No 4.0 release: the surrealdb-protocol runner at the pinned
-                # tag starts every server with the experimental `files`
-                # capability, which a 4.0 release refuses to start with.
                 surrealdb:
                     - v3.3.4
+                    - v4.0.2
                     - nightly
+                # The SHA-256 of each release's darwin-arm64 archive.
+                include:
+                    - surrealdb: v3.3.4
+                      sha256: d0b0afc47948a46ceac9db178d2a10a7eb21e1c4f219a74b3573c850122ed9fb
+                    - surrealdb: v4.0.2
+                      sha256: 8b86b796a1526b5601a685437b46dfaf2aaccf235c354f552704abfb666fca6c
         steps:
             - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-            - name: Check out surrealdb-protocol ${{ env.SURREALDB_PROTOCOL_TAG }}
+            - name: Check out surrealdb-protocol
               uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
               with:
                   repository: surrealdb/surrealdb-protocol
-                  ref: ${{ env.SURREALDB_PROTOCOL_TAG }}
+                  ref: ${{ env.SURREALDB_PROTOCOL_COMMIT }}
                   path: surrealdb-protocol
             - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
             - name: Select Xcode
@@ -60,16 +67,30 @@ jobs:
             - name: Install SurrealDB ${{ matrix.surrealdb }}
               env:
                   SURREALDB_VERSION: ${{ matrix.surrealdb }}
+                  SURREALDB_SHA256: ${{ matrix.sha256 }}
               run: |
                   mkdir -p "$RUNNER_TEMP/surrealdb"
                   url="https://download.surrealdb.com/${SURREALDB_VERSION}/surreal-${SURREALDB_VERSION}.darwin-arm64.tgz"
-                  curl -fsSL "$url" | tar -xz -C "$RUNNER_TEMP/surrealdb"
+                  curl -fsSL -o "$RUNNER_TEMP/surreal.tgz" "$url"
+                  # A release must match the digest in the matrix. Nightly is
+                  # rebuilt every day, so it must match the one published
+                  # beside it.
+                  echo "${SURREALDB_SHA256:-$(curl -fsSL "${url%.tgz}.txt")}  $RUNNER_TEMP/surreal.tgz" | shasum -a 256 -c -
+                  tar -xzf "$RUNNER_TEMP/surreal.tgz" -C "$RUNNER_TEMP/surrealdb"
                   "$RUNNER_TEMP/surrealdb/surreal" version
                   echo "SURREAL_BIN=$RUNNER_TEMP/surrealdb/surreal" >> "$GITHUB_ENV"
             - name: Conformance scenarios
               env:
                   SURREALDB_PROTOCOL_DIR: ${{ github.workspace }}/surrealdb-protocol
                   CONFORMANCE_REPORT: ${{ runner.temp }}/conformance.json
+              run: ./scripts/test-conformance.sh
+            # As a client does by default. A 4.0 server takes the offer; an
+            # older one answers in plain cbor.
+            - name: Conformance scenarios, offering cbor.2
+              env:
+                  SURREALDB_PROTOCOL_DIR: ${{ github.workspace }}/surrealdb-protocol
+                  CONFORMANCE_REPORT: ${{ runner.temp }}/conformance-cbor2.json
+                  SURREALDB_CONFORMANCE_CBOR2: "1"
               run: ./scripts/test-conformance.sh
 
     integration-tests:
@@ -86,6 +107,12 @@ jobs:
                     - v3.3.4
                     - v4.0.2
                     - nightly
+                # The SHA-256 of each release's darwin-arm64 archive.
+                include:
+                    - surrealdb: v3.3.4
+                      sha256: d0b0afc47948a46ceac9db178d2a10a7eb21e1c4f219a74b3573c850122ed9fb
+                    - surrealdb: v4.0.2
+                      sha256: 8b86b796a1526b5601a685437b46dfaf2aaccf235c354f552704abfb666fca6c
         steps:
             - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
             - name: Select Xcode
@@ -93,10 +120,16 @@ jobs:
             - name: Install SurrealDB ${{ matrix.surrealdb }}
               env:
                   SURREALDB_VERSION: ${{ matrix.surrealdb }}
+                  SURREALDB_SHA256: ${{ matrix.sha256 }}
               run: |
                   mkdir -p "$RUNNER_TEMP/surrealdb"
                   url="https://download.surrealdb.com/${SURREALDB_VERSION}/surreal-${SURREALDB_VERSION}.darwin-arm64.tgz"
-                  curl -fsSL "$url" | tar -xz -C "$RUNNER_TEMP/surrealdb"
+                  curl -fsSL -o "$RUNNER_TEMP/surreal.tgz" "$url"
+                  # A release must match the digest in the matrix. Nightly is
+                  # rebuilt every day, so it must match the one published
+                  # beside it.
+                  echo "${SURREALDB_SHA256:-$(curl -fsSL "${url%.tgz}.txt")}  $RUNNER_TEMP/surreal.tgz" | shasum -a 256 -c -
+                  tar -xzf "$RUNNER_TEMP/surreal.tgz" -C "$RUNNER_TEMP/surrealdb"
                   "$RUNNER_TEMP/surrealdb/surreal" version
                   echo "SURREALDB_BIN=$RUNNER_TEMP/surrealdb/surreal" >> "$GITHUB_ENV"
             - name: Integration tests

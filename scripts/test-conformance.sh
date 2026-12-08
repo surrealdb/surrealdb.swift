@@ -5,6 +5,9 @@
 #
 # Fails on a failure that Conformance/known-failures.txt doesn't list, and on
 # a listed one that now passes, so the list stays accurate.
+#
+# SURREALDB_CONFORMANCE_CBOR2=1 has the driver offer cbor.2, as a client does
+# by default.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -18,6 +21,16 @@ fi
 swift build --package-path "$root" --product SurrealConformanceDriver
 driver="$(swift build --package-path "$root" --show-bin-path)/SurrealConformanceDriver"
 
+# The runner starts every server with the experimental `files` capability.
+# From SurrealDB 4.0 files need no flag and the server refuses to start when
+# given it, so the runner starts such a server through a wrapper that drops it.
+surreal="${SURREAL_BIN:-surreal}"
+if ! grep -Eq '^[0-3]\.' <<<"$("$surreal" version 2>/dev/null)"; then
+  export SURREAL_BIN="$root/.build/surreal-without-experimental"
+  printf '#!/bin/sh\nunset SURREAL_CAPS_ALLOW_EXPERIMENTAL\nexec "%s" "$@"\n' "$surreal" > "$SURREAL_BIN"
+  chmod +x "$SURREAL_BIN"
+fi
+
 rm -f "$report"
 (
   cd "$protocol"
@@ -27,9 +40,10 @@ rm -f "$report"
 )
 
 python3 -I - "$report" "$root/Conformance/known-failures.txt" <<'PY'
-import json, sys
+import json, os, sys
 
 report, known_path = sys.argv[1], sys.argv[2]
+offers_cbor2 = os.environ.get("SURREALDB_CONFORMANCE_CBOR2") == "1"
 with open(report) as f:
     results = json.load(f)["results"]
 known = set()
@@ -37,8 +51,9 @@ with open(known_path) as f:
     for line in f:
         line = line.split("#", 1)[0].strip()
         if line:
-            transport, scenario = line.split()
-            known.add((transport, scenario))
+            transport, scenario, *only = line.split()
+            if not only or (only == ["cbor.2"] and offers_cbor2):
+                known.add((transport, scenario))
 
 failed = {(r["transport"], r["scenario"]) for r in results if r["outcome"]["status"] == "fail"}
 passed = {(r["transport"], r["scenario"]) for r in results if r["outcome"]["status"] == "pass"}
