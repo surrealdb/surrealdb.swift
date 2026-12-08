@@ -266,3 +266,23 @@ func integration_httpConnectsDespiteAStaleToken() async throws {
     try await client.use(namespace: IntegrationEnv.namespace, database: IntegrationEnv.database)
     #expect(try await client.queryRaw("RETURN 1;").first?.result == .int(1))
 }
+
+@Test
+func integration_wsConnectsDespiteAStaleTokenAndReportsIt() async throws {
+    guard IntegrationEnv.enabled, IntegrationEnv.hasCredentials else { return }
+
+    let client = try SurrealClient(endpoint: wsEndpoint(), session: SessionContext(accessToken: "stale.token.value"))
+    try await client.connect()
+    defer { Task { await client.close() } }
+
+    // The session is signed out, and its requests say why until it signs in.
+    await #expect {
+        _ = try await client.queryRaw("RETURN 1;")
+    } throws: { error in
+        if case SurrealError.serverError = error { return true }
+        return false
+    }
+    try await authenticateIfNeeded(client)
+    try await client.use(namespace: IntegrationEnv.namespace, database: IntegrationEnv.database)
+    #expect(try await client.queryRaw("RETURN 1;").first?.result == .int(1))
+}

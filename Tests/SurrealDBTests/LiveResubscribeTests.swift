@@ -100,6 +100,36 @@ func integration_liveOfDeliversNotificationsSentBeforeAttaching() async throws {
 }
 
 @Test
+func integration_liveDeliversARecordHoldingA4_0Kind() async throws {
+    guard IntegrationEnv.canProxy else { return }
+
+    let proxy = TCPProxy(upstream: IntegrationEnv.host)
+    try await proxy.start()
+    defer { proxy.shutdown() }
+    let client = try await integrationClient("ws://127.0.0.1:\(proxy.port)", websocketOptions: .init(reconnectBaseDelay: 0.05))
+    defer { Task { await client.close() } }
+    // The kind needs cbor.2, which servers before 4.0 don't negotiate.
+    guard await client.cborDialect() == .cbor2 else { return }
+    _ = try await client.queryRaw("DEFINE TABLE note SCHEMALESS;")
+
+    let live = Collected(try await client.live(SurrealDSL.live(Note.self)))
+    defer { live.cancel() }
+    // Only the notification carries the date: it answers no request, so
+    // one the client can't read has nothing to fail but the socket.
+    _ = try await client.queryRaw("CREATE note SET text = 'dated', n = 1, born = <date> '2024-02-29' RETURN NONE;")
+    _ = try await client.create(Note(id: nil, text: "plain", n: 2))
+
+    #expect(await eventually { live.snapshot.count == 2 })
+    #expect(live.snapshot.map { $0.decoded?.text } == ["dated", "plain"])
+    if case .object(let fields)? = live.snapshot.first?.rawPayload {
+        #expect(fields["born"] == .date(daysSinceEpoch: 19_782))
+    } else {
+        Issue.record("Expected a record, got \(String(describing: live.snapshot.first?.rawPayload))")
+    }
+    #expect(proxy.acceptedConnections == 1)
+}
+
+@Test
 func integration_liveQueriesResubscribeAfterReconnect() async throws {
     guard IntegrationEnv.canProxy else { return }
 

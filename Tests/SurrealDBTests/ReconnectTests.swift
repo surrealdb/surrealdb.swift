@@ -118,6 +118,28 @@ func integration_overlappingConnectsShareOneSocket() async throws {
 }
 
 @Test
+func integration_connectOnAConnectedClientKeepsItsSocket() async throws {
+    guard IntegrationEnv.canProxy else { return }
+
+    let proxy = TCPProxy(upstream: IntegrationEnv.host)
+    try await proxy.start()
+    defer { proxy.shutdown() }
+
+    let client = try await proxiedClient(proxy, options: .init(reconnectBaseDelay: 0.05))
+    defer { Task { await client.close() } }
+
+    let query = Task { try await client.queryRaw("SLEEP 300ms; RETURN 'done';") }
+    try await Task.sleep(nanoseconds: 100_000_000)
+    try await client.connect()
+
+    // The request in flight is answered, on the socket it was sent on.
+    #expect(try await query.value.last?.result == .string("done"))
+    #expect(try await client.queryRaw("RETURN session::db();").first?.result == .string(IntegrationEnv.database))
+    try await Task.sleep(nanoseconds: 300_000_000)
+    #expect(proxy.acceptedConnections == 1)
+}
+
+@Test
 func integration_connectTimesOutWhenHandshakeIsNeverAnswered() async throws {
     guard IntegrationEnv.canProxy else { return }
 

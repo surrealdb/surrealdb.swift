@@ -15,6 +15,38 @@ private func stalledClient(_ scheme: String, proxy: TCPProxy, timeout: TimeInter
 }
 
 @Test
+func timeout_anIntervalTooLongToCountInNanosecondsIsNotATrap() async throws {
+    for seconds: TimeInterval in [.greatestFiniteMagnitude, 1e11, .infinity, .nan, -1, 0] {
+        // The operation outlasts the start of the timer racing it.
+        let value = try await withTimeout(seconds: seconds) {
+            try await Task.sleep(nanoseconds: 20_000_000)
+            return 1
+        }
+        #expect(value == 1, "\(seconds)")
+    }
+    #expect(TimeInterval(1.5).sleepNanoseconds == 1_500_000_000)
+    #expect(TimeInterval.greatestFiniteMagnitude.sleepNanoseconds == 1_000_000_000_000_000_000)
+    #expect(TimeInterval.infinity.sleepNanoseconds == 1_000_000_000_000_000_000)
+    #expect(TimeInterval.nan.sleepNanoseconds == 0)
+    #expect(TimeInterval(-1).sleepNanoseconds == 0)
+}
+
+@Test
+func integration_wsRunsWithATimeoutAndPingIntervalThatNeverCome() async throws {
+    guard IntegrationEnv.enabled else { return }
+
+    for options in [
+        SurrealClientOptions(requestTimeout: .greatestFiniteMagnitude),
+        SurrealClientOptions(requestTimeout: 1e11),
+        SurrealClientOptions(pingInterval: .infinity),
+    ] {
+        let client = try await integrationClient(wsEndpoint(), options: options)
+        defer { Task { await client.close() } }
+        #expect(try await client.queryRaw("RETURN 1;").first?.result == .int(1))
+    }
+}
+
+@Test
 func integration_requestsTimeOutWhenTheServerStopsAnswering() async throws {
     guard IntegrationEnv.canProxy else { return }
 
