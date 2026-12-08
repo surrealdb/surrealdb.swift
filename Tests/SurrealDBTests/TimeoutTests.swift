@@ -153,7 +153,7 @@ func integration_aTimedOutStateChangeResetsTheSocket() async throws {
 }
 
 @Test
-func integration_aCancelledStateChangeResetsTheSocket() async throws {
+func integration_aCancelledStateChangeWaitsForItsReply() async throws {
     guard IntegrationEnv.canProxy else { return }
 
     let proxy = TCPProxy(upstream: IntegrationEnv.host)
@@ -170,8 +170,44 @@ func integration_aCancelledStateChangeResetsTheSocket() async throws {
     try await client.use(namespace: IntegrationEnv.namespace, database: IntegrationEnv.database)
     let before = proxy.acceptedConnections
 
-    // A `use` cancelled before its reply might still be applied, so the
-    // client starts over on a new socket and replays the state it knows.
+    // Once sent, a `use` can't be called back: the server applies it whether
+    // or not anyone waits for the reply. So the cancelled call waits, and
+    // the socket and the other requests on it are left alone.
+    proxy.setHeld(true)
+    let query = Task { try await client.queryRaw("RETURN 'done';") }
+    let use = Task { try await client.use(namespace: IntegrationEnv.namespace, database: "elsewhere") }
+    try await Task.sleep(nanoseconds: 200_000_000)
+    use.cancel()
+    try await Task.sleep(nanoseconds: 200_000_000)
+    proxy.setHeld(false)
+
+    try await use.value
+    #expect(try await query.value.first?.result == .string("done"))
+    #expect(try await client.queryRaw("RETURN session::db();").first?.result == .string("elsewhere"))
+    #expect(proxy.acceptedConnections == before)
+}
+
+@Test
+func integration_aCancelledStateChangeWithNoTimeoutResetsTheSocket() async throws {
+    guard IntegrationEnv.canProxy else { return }
+
+    let proxy = TCPProxy(upstream: IntegrationEnv.host)
+    try await proxy.start()
+    defer { proxy.shutdown() }
+    let client = try SurrealClient(
+        endpoint: "ws://127.0.0.1:\(proxy.port)",
+        options: .init(requestTimeout: 0, pingInterval: 60),
+        websocketOptions: .init(reconnectBaseDelay: 0.05)
+    )
+    try await client.connect()
+    defer { Task { await client.close() } }
+    try await authenticateIfNeeded(client)
+    try await client.use(namespace: IntegrationEnv.namespace, database: IntegrationEnv.database)
+    let before = proxy.acceptedConnections
+
+    // Nothing bounds the wait for this `use`, which might still be applied,
+    // so cancelling it starts over on a new socket with the state the
+    // client knows.
     proxy.setStalled(true)
     let use = Task { try await client.use(namespace: IntegrationEnv.namespace, database: "elsewhere") }
     try await Task.sleep(nanoseconds: 200_000_000)

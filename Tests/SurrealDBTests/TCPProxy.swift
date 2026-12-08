@@ -2,7 +2,7 @@ import Foundation
 import Network
 
 /// A local TCP proxy in front of the test server, so tests can drop
-/// connections, refuse new ones, or stall traffic without touching the server
+/// connections, refuse new ones, or stall or hold traffic without touching the server
 /// itself (which other tests share).
 final class TCPProxy: @unchecked Sendable {
     private let upstreamHost: NWEndpoint.Host
@@ -12,6 +12,7 @@ final class TCPProxy: @unchecked Sendable {
     private var pairs: [(client: NWConnection, upstream: NWConnection)] = []
     private var accepted = 0
     private var stalled = false
+    private var held: [(destination: NWConnection, data: Data)]?
     private var rejecting = false
 
     private(set) var port: UInt16 = 0
@@ -89,6 +90,19 @@ final class TCPProxy: @unchecked Sendable {
         queue.sync { self.stalled = stalled }
     }
 
+    /// While held, bytes wait in the proxy and go on in order once released,
+    /// so requests and replies are late rather than lost.
+    func setHeld(_ hold: Bool) {
+        queue.sync {
+            let waiting = held ?? []
+            held = hold ? waiting : nil
+            guard !hold else { return }
+            for (destination, data) in waiting {
+                destination.send(content: data, completion: .contentProcessed { _ in })
+            }
+        }
+    }
+
     /// While rejecting, new connections are counted and closed at once, like
     /// a host that's up but refusing service.
     func setRejecting(_ rejecting: Bool) {
@@ -129,7 +143,11 @@ final class TCPProxy: @unchecked Sendable {
         source.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, isComplete, error in
             guard let self else { return }
             if let data, !data.isEmpty, !self.stalled {
-                destination.send(content: data, completion: .contentProcessed { _ in })
+                if self.held != nil {
+                    self.held?.append((destination, data))
+                } else {
+                    destination.send(content: data, completion: .contentProcessed { _ in })
+                }
             }
             if isComplete || error != nil {
                 source.cancel()
