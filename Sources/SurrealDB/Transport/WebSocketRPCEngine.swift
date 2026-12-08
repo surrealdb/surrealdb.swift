@@ -216,7 +216,7 @@ actor WebSocketRPCEngine: LiveRPCEngine, SessionCapableRPCEngine {
         let timeout = clientOptions.requestTimeout
         guard timeout > 0, timeout.isFinite else { return }
         timers[id] = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: timeout.sleepNanoseconds)
             guard !Task.isCancelled else { return }
             await self?.requestEnded(id, method: method, with: SurrealError.timeout)
         }
@@ -444,7 +444,7 @@ actor WebSocketRPCEngine: LiveRPCEngine, SessionCapableRPCEngine {
         let pongTimeout = clientOptions.requestTimeout
         pingTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: UInt64(pingInterval * 1_000_000_000))
+                try? await Task.sleep(nanoseconds: pingInterval.sleepNanoseconds)
                 guard !Task.isCancelled else { return }
                 do {
                     // A peer that stops answering is as dead as one that
@@ -534,7 +534,7 @@ actor WebSocketRPCEngine: LiveRPCEngine, SessionCapableRPCEngine {
         let limit = wsOptions.maxReconnectAttempts < 0 ? Int.max : wsOptions.maxReconnectAttempts
         for attempt in 1...limit {
             let delay = Self.backoffDelay(attempt: attempt, options: wsOptions)
-            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: delay.sleepNanoseconds)
 
             guard !Task.isCancelled, !closedByClient else { return }
             status?.send(.reconnecting(attempt: attempt))

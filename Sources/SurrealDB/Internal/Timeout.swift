@@ -20,12 +20,15 @@ func withTimeout<T: Sendable>(
                     race.finish(.failure(error))
                 }
             }
-            race.setWork(work)
+            race.add(work)
             if seconds > 0, seconds.isFinite {
-                Task {
-                    try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                // Raced too, so a long timeout doesn't leave its timer
+                // sleeping after the operation has finished.
+                race.add(Task {
+                    try? await Task.sleep(nanoseconds: seconds.sleepNanoseconds)
+                    guard !Task.isCancelled else { return }
                     race.finish(.failure(SurrealError.timeout))
-                }
+                })
             }
         }
     } onCancel: {
@@ -33,13 +36,24 @@ func withTimeout<T: Sendable>(
     }
 }
 
+extension TimeInterval {
+    /// This many seconds as nanoseconds for `Task.sleep`. An interval longer
+    /// than about 31 years, infinity included, is cut to that: nothing
+    /// outlives it, and converting such an interval directly would trap.
+    /// Zero, a negative interval and NaN are no sleep at all.
+    var sleepNanoseconds: UInt64 {
+        guard self > 0 else { return 0 }
+        return UInt64(Swift.min(self, 1_000_000_000) * 1_000_000_000)
+    }
+}
+
 /// Resumes a continuation with whichever result arrives first, and cancels
-/// the losing work.
+/// the tasks still racing.
 private final class Race<T: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<T, Error>?
     private var pending: Result<T, Error>?
-    private var work: Task<Void, Never>?
+    private var tasks: [Task<Void, Never>] = []
     private var done = false
 
     func start(_ continuation: CheckedContinuation<T, Error>) {
@@ -55,12 +69,12 @@ private final class Race<T: Sendable>: @unchecked Sendable {
         lock.unlock()
     }
 
-    func setWork(_ work: Task<Void, Never>) {
+    func add(_ task: Task<Void, Never>) {
         lock.lock()
         let cancelNow = done
-        if !done { self.work = work }
+        if !done { tasks.append(task) }
         lock.unlock()
-        if cancelNow { work.cancel() }
+        if cancelNow { task.cancel() }
     }
 
     func finish(_ result: Result<T, Error>) {
@@ -76,11 +90,13 @@ private final class Race<T: Sendable>: @unchecked Sendable {
         }
         done = true
         self.continuation = nil
-        let work = self.work
-        self.work = nil
+        let tasks = self.tasks
+        self.tasks = []
         lock.unlock()
 
-        work?.cancel()
+        for task in tasks {
+            task.cancel()
+        }
         continuation.resume(with: result)
     }
 }
