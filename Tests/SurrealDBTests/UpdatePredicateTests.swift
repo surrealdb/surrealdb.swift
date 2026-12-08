@@ -61,3 +61,25 @@ func integration_updateTouchesOnlyMatchingRecords() async throws {
         #expect(Set(after.map(\.role)) == ["owner"])
     }
 }
+
+@Test
+func integration_deleteRemovesOnlyMatchingRecords() async throws {
+    guard IntegrationEnv.enabled else { return }
+
+    for endpoint in integrationEndpoints {
+        let client = try await integrationClient(endpoint)
+        defer { Task { await client.close() } }
+
+        _ = try await client.create(Member(name: "ada", role: "admin"))
+        _ = try await client.create(Member(name: "bob", role: "user"))
+
+        // `where` is required: `delete(Member.self)` doesn't compile, so it
+        // can't empty the table by accident.
+        _ = try await client.delete(Member.self, where: Member.Fields.name == "ada")
+        #expect(try await client.select(Member.self).map(\.name) == ["bob"])
+
+        // The table-wide form has a name that says so.
+        _ = try await client.deleteAll(Member.self)
+        #expect(try await client.select(Member.self).isEmpty)
+    }
+}

@@ -482,6 +482,9 @@ let upserted = try await client.upsert(
 // Delete matching records
 let deleted = try await client.delete(Person.self, where: Person.Fields.age < 18)
 
+// The predicate is required. To delete every record in the table, say so:
+_ = try await client.deleteAll(Person.self)
+
 // Delete a specific record
 let id = SurrealRecordID(table: "person", id: .string("ada"))
 let record: Person? = try await client.delete(recordID: id, as: Person.self)

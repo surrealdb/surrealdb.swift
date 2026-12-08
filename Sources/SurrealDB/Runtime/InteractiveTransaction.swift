@@ -222,11 +222,22 @@ public struct SurrealInteractiveTransaction: Sendable {
         try await core.delete(range: range, as: model, session: session, txn: id)
     }
 
+    /// Deletes every record matching `predicate`.
+    ///
+    /// The predicate is required, so that leaving it out can't empty the
+    /// table. Use ``deleteAll(_:)`` when that's what you want.
     public func delete<Model: SurrealModel & Decodable & Sendable>(
         _ model: Model.Type,
-        where predicate: SurrealPredicate? = nil
+        where predicate: SurrealPredicate
     ) async throws -> [Model] {
         try await core.delete(model, where: predicate, session: session, txn: id)
+    }
+
+    /// Deletes every record in the table.
+    public func deleteAll<Model: SurrealModel & Decodable & Sendable>(
+        _ model: Model.Type
+    ) async throws -> [Model] {
+        try await core.delete(model, where: nil, session: session, txn: id)
     }
 
     public func delete<Model: SurrealModel & Decodable & Sendable>(

@@ -76,9 +76,16 @@ public protocol SurrealQueryable: Sendable {
         content: Model
     ) async throws -> [Model]
 
+    /// Deletes every record matching `predicate`. To delete every record in
+    /// the table, call `deleteAll` instead.
     func delete<Model: SurrealModel & Decodable & Sendable>(
         _ model: Model.Type,
-        where predicate: SurrealPredicate?
+        where predicate: SurrealPredicate
+    ) async throws -> [Model]
+
+    /// Deletes every record in the table.
+    func deleteAll<Model: SurrealModel & Decodable & Sendable>(
+        _ model: Model.Type
     ) async throws -> [Model]
 
     func update<Model: SurrealModel & Codable & Sendable>(
