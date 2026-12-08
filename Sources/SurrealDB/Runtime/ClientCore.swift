@@ -282,10 +282,19 @@ actor SurrealClientCore {
     /// Sends a session's namespace, database, token and variables to the
     /// server. Throws on the first failure unless `stopOnError` is false, as
     /// for a reconnect, where one failed step shouldn't skip the rest.
+    /// A token the server refuses is not a failure: the session is left
+    /// signed out and the token forgotten.
     private func apply(session: SessionID?, context: SessionContext, stopOnError: Bool = true) async throws {
         func step(_ method: String, _ params: [SurrealValue]) async throws {
             do {
                 _ = try await performRPC(method, params: params, session: session)
+            } catch SurrealError.serverError where method == "authenticate" {
+                // The server would refuse this token every time. Throwing
+                // would fail every connect(), and only a connected client
+                // can sign in again.
+                setSessionContext(for: session) { stored in
+                    if stored.accessToken == context.accessToken { stored.accessToken = nil }
+                }
             } catch where !stopOnError {
                 return
             }
