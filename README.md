@@ -191,7 +191,22 @@ The client asks for `cbor.2` and falls back to `cbor`:
 - Over WebSocket it offers the sub-protocols `cbor.2` and `cbor`, and uses the one the server picks.
 - Over HTTP it sends plain `cbor` with `Accept: application/cbor; v=2`. Once a response comes back as `v=2`, it sends `v=2` too.
 
-Servers before 4.0 pick plain `cbor`, so nothing changes for them. On `cbor.2`, sized numbers decode to `SurrealValue.sized(SurrealSizedNumber)`, and `.sized` values you send keep their width. Over `cbor` and JSON the client widens them, as the server does. To always use plain `cbor`:
+Servers before 4.0 pick plain `cbor`, so nothing changes for them. On `cbor.2`, sized numbers decode to `SurrealValue.sized(SurrealSizedNumber)`, and `.sized` values you send keep their width. Over `cbor` and JSON the client widens them, as the server does.
+
+`cbor.2` also carries the other kinds 4.0 adds, each as its own `SurrealValue` case:
+
+| SurrealDB kind | `SurrealValue` | Over plain `cbor`, the server sends | and the client sends |
+| --- | --- | --- | --- |
+| `date` | `.date(daysSinceEpoch:)` | a datetime, at midnight UTC | the same datetime |
+| `timestamp` | `.timestamp(seconds:nanoseconds:)` | a datetime, its wall clock read as UTC | the same datetime |
+| `time` | `.time(nanoseconds:)` | a duration | text (`12:34:56.789`) |
+| `interval` | `.interval(months:days:microseconds:)` | text (`P1Y2M3DT4H5M6.5S`) | the same text |
+| `bigdecimal` | `.bigDecimal(_:)` | a decimal if it fits one, else text | the same |
+| `regex` | `.regex(_:)` | nothing: the response fails | the pattern as text |
+
+A 4.0 server stores a datetime in a `date` or `timestamp` field, and a decimal in a `bigdecimal` field, so those need nothing more. Text needs a cast in the query, such as `<time>$t` or `<interval>$i`; a duration can't be cast to a time, which is why a time is sent as text. JSON carries all six as text. `Date` fields in your models read a date or a timestamp on either dialect, and `String` fields read the text of any of the six.
+
+To always use plain `cbor`:
 
 ```swift
 let client = try SurrealClient(
@@ -801,6 +816,7 @@ let v: SurrealValue = .datetime(Date())
 let v: SurrealValue = .recordID(SurrealRecordID(table: "person", id: .string("ada")))
 let v: SurrealValue = .file(SurrealFileRef(bucket: "docs", key: "/report.pdf"))  // f"docs:/report.pdf"
 let v: SurrealValue = .sized(.u8(5))  // 5u8, SurrealDB 4.0 (see cbor.2 above)
+let v: SurrealValue = .date(daysSinceEpoch: 19_782)  // 2024-02-29, SurrealDB 4.0 (see cbor.2 above)
 
 // Convert any Encodable to SurrealValue
 let value = try SurrealValue.fromEncodable(myStruct)

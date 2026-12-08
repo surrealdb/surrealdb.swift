@@ -83,9 +83,12 @@ public enum SurrealQL {
 
     /// `$name`, cast to the value's SurrealDB type where the JSON wire
     /// format would send it as a plain string (datetimes, UUIDs, decimals,
-    /// durations, record ids). The cast is a no-op over CBOR. NONE and bytes
-    /// can't be bound portably (JSON sends NULL and base64 text), so write
-    /// those inline with `sqlLiteral`.
+    /// durations, record ids, and 4.0's dates, times, timestamps, intervals,
+    /// bigdecimals and regexes). Over CBOR the value arrives with its type
+    /// and the cast changes nothing, except over plain `cbor` for the 4.0
+    /// kinds, which it carries as a datetime, a decimal or text. NONE and
+    /// bytes can't be bound portably (JSON sends NULL and base64 text), so
+    /// write those inline with `sqlLiteral`.
     public static func typedParameter(_ name: String, for value: SurrealValue) -> String {
         switch value {
         case .datetime: return "<datetime>$\(name)"
@@ -93,6 +96,7 @@ public enum SurrealQL {
         case .decimal: return "<decimal>$\(name)"
         case .duration: return "<duration>$\(name)"
         case .recordID: return "<record>$\(name)"
+        case .date, .time, .timestamp, .interval, .bigDecimal, .regex: return "<\(value.kindName)>$\(name)"
         default: return "$\(name)"
         }
     }

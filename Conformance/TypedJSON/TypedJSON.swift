@@ -17,7 +17,8 @@ public enum TypedJSON {
     static let names: Set<String> = [
         "$none", "$int", "$float", "$i8", "$u8", "$i16", "$u16", "$i32", "$u32", "$u64", "$f16", "$f32",
         "$decimal", "$string", "$bytes", "$uuid", "$datetime", "$duration", "$array", "$object", "$set",
-        "$table", "$record", "$range", "$file", "$geometry", "$regex"
+        "$table", "$record", "$range", "$file", "$geometry", "$regex",
+        "$date", "$time", "$timestamp", "$interval", "$bigdecimal"
     ]
 
     // MARK: - Typed JSON to SurrealValue
@@ -114,6 +115,46 @@ public enum TypedJSON {
             return .file(SurrealFileRef(bucket: try string(bucket, key), key: try string(path, key)))
         case "$geometry":
             return .geometry(try geometry(json))
+        case "$date":
+            // The same calendar as a datetime, so read as one at midnight.
+            switch try string(json, key) {
+            case "infinity":
+                return .date(daysSinceEpoch: SurrealValue.dateDays.upperBound)
+            case "-infinity":
+                return .date(daysSinceEpoch: SurrealValue.dateDays.lowerBound)
+            case let text:
+                guard let seconds = parseDatetime(text + "T00:00:00Z")?.0, let days = Int32(exactly: seconds / 86_400) else {
+                    throw Error("\(text) is not a date")
+                }
+                return .date(daysSinceEpoch: days)
+            }
+        case "$time":
+            let text = try string(json, key)
+            guard let (seconds, nanos) = parseDatetime("1970-01-01T" + text + "Z"), let whole = UInt64(exactly: seconds) else {
+                throw Error("\(text) is not a time")
+            }
+            return .time(nanoseconds: whole * 1_000_000_000 + UInt64(nanos))
+        case "$timestamp":
+            switch try string(json, key) {
+            case "infinity":
+                return .timestamp(seconds: SurrealValue.timestampSeconds.upperBound, nanoseconds: 999_999_999)
+            case "-infinity":
+                return .timestamp(seconds: SurrealValue.timestampSeconds.lowerBound, nanoseconds: 0)
+            case let text:
+                guard let (seconds, nanos) = parseDatetime(text + "Z") else { throw Error("\(text) is not a timestamp") }
+                return .timestamp(seconds: seconds, nanoseconds: nanos)
+            }
+        case "$interval":
+            guard case .array(let parts) = json, parts.count == 3 else { throw Error("$interval takes [months, days, microseconds]") }
+            return .interval(
+                months: try integer(parts[0], Int32.self, key),
+                days: try integer(parts[1], Int32.self, key),
+                microseconds: try integer(parts[2], Int64.self, key)
+            )
+        case "$bigdecimal":
+            return .bigDecimal(try string(json, key))
+        case "$regex":
+            return .regex(try string(json, key))
         default:
             throw Error("\(key) has no SurrealValue")
         }
@@ -234,6 +275,11 @@ public enum TypedJSON {
             let (seconds, nanos) = value.durationComponents ?? (0, 0)
             let secondsJSON: JSONValue = seconds > 9_007_199_254_740_992 ? .string(String(seconds)) : .integer(String(seconds))
             return .object(["$duration": .array([secondsJSON, .integer(String(nanos))])])
+        case .interval(let months, let days, let microseconds):
+            let micros: JSONValue = microseconds.magnitude > 9_007_199_254_740_992 ? .string(String(microseconds)) : .integer(String(microseconds))
+            return .object(["$interval": .array([.integer(String(months)), .integer(String(days)), micros])])
+        case .date, .time, .timestamp, .bigDecimal, .regex:
+            return .object(["$" + value.kindName: .string(value.textForm ?? "")])
         case .table(let name):
             return .object(["$table": .string(name)])
         case .recordID(let id):
@@ -382,9 +428,10 @@ public enum TypedJSON {
         Date(timeIntervalSinceReferenceDate: Double(seconds - unixToReferenceDate) + Double(nanoseconds) / 1_000_000_000)
     }
 
-    /// `YYYY-MM-DDTHH:MM:SS[.fffffffff]Z`, in UTC.
+    /// `YYYY-MM-DDTHH:MM:SS[.fffffffff]Z`, in UTC. A year outside 0 to 9999
+    /// has a sign.
     static func parseDatetime(_ text: String) -> (Int64, UInt32)? {
-        let pattern = #"^(-?\d{4,})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.(\d{1,9}))?Z$"#
+        let pattern = #"^([+-]?\d{4,})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.(\d{1,9}))?Z$"#
         guard let match = text.range(of: pattern, options: .regularExpression), match == text.startIndex..<text.endIndex else {
             return nil
         }
@@ -400,7 +447,7 @@ public enum TypedJSON {
         }
         let fraction = group(8) ?? ""
         let nanos = UInt32(fraction.padding(toLength: 9, withPad: "0", startingAt: 0)) ?? 0
-        let days = daysFromCivil(year: year, month: month, day: day)
+        let days = SurrealValue.daysFromCivil(year: year, month: month, day: day)
         return (days * 86_400 + hour * 3_600 + minute * 60 + second, nanos)
     }
 
@@ -412,34 +459,14 @@ public enum TypedJSON {
             rest += 86_400
             days -= 1
         }
-        let (year, month, day) = civilFromDays(days)
-        var text = String(format: "%04lld-%02lld-%02lldT%02lld:%02lld:%02lld", year, month, day, rest / 3_600, rest % 3_600 / 60, rest % 60)
+        let (year, month, day) = SurrealValue.civilFromDays(days)
+        // A year outside 0 to 9999 has a sign, as in `+262142-12-31`.
+        let sign = year < 0 ? "-" : year > 9999 ? "+" : ""
+        var text = sign + String(format: "%04lld-%02lld-%02lldT%02lld:%02lld:%02lld", abs(year), month, day, rest / 3_600, rest % 3_600 / 60, rest % 60)
         if nanos != 0 {
             text += String(format: ".%09u", nanos)
         }
         return text + "Z"
-    }
-
-    // Howard Hinnant's proleptic Gregorian day counts.
-    private static func daysFromCivil(year: Int64, month: Int64, day: Int64) -> Int64 {
-        let y = month <= 2 ? year - 1 : year
-        let era = (y >= 0 ? y : y - 399) / 400
-        let yoe = y - era * 400
-        let doy = (153 * (month > 2 ? month - 3 : month + 9) + 2) / 5 + day - 1
-        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
-        return era * 146_097 + doe - 719_468
-    }
-
-    private static func civilFromDays(_ days: Int64) -> (Int64, Int64, Int64) {
-        let z = days + 719_468
-        let era = (z >= 0 ? z : z - 146_096) / 146_097
-        let doe = z - era * 146_097
-        let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365
-        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
-        let mp = (5 * doy + 2) / 153
-        let day = doy - (153 * mp + 2) / 5 + 1
-        let month = mp < 10 ? mp + 3 : mp - 9
-        return (month <= 2 ? yoe + era * 400 + 1 : yoe + era * 400, month, day)
     }
 
     // MARK: - Bytes

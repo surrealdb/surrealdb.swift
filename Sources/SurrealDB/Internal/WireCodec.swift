@@ -6,7 +6,8 @@ public enum SurrealWireProtocol: Sendable, Hashable {
     /// SurrealDB's tagged CBOR encoding. Preserves all `SurrealValue` types
     /// (UUID, datetime, record IDs, geometries, ranges, etc.) without lossy
     /// coercion. Default. With a SurrealDB 4.0 server this negotiates
-    /// `cbor.2`, which also keeps sized numbers (`u8`, `f32`, ...); see
+    /// `cbor.2`, which also keeps sized numbers (`u8`, `f32`, ...) and 4.0's
+    /// dates, times, timestamps, intervals, bigdecimals and regexes; see
     /// ``SurrealClientOptions/negotiatesCBOR2``.
     case cbor
     /// JSON encoding. Compatible with any HTTP front-end; lossy for

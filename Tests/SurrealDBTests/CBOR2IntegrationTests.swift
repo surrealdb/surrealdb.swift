@@ -80,6 +80,76 @@ func integration_cbor2PlainCBORWidensSizedNumbers() async throws {
 }
 
 @Test
+func integration_cbor2KeepsDatesTimesIntervalsBigDecimalsAndRegexes() async throws {
+    guard IntegrationEnv.enabled else { return }
+
+    let values: [SurrealValue] = [
+        .date(daysSinceEpoch: 19_782),
+        .time(nanoseconds: 45_296_789_000_000),
+        .timestamp(seconds: 1_704_110_400, nanoseconds: 1),
+        .interval(months: 14, days: 3, microseconds: 14_706_500_000),
+        .bigDecimal("79228162514264337593543950336.50"),
+        .regex("a.*"),
+    ]
+    for endpoint in integrationEndpoints {
+        let client = try await integrationClient(endpoint)
+        defer { Task { await client.close() } }
+        _ = try await client.queryRaw("RETURN 1", bindings: [:])
+        // Needs cbor.2, which servers before 4.0 don't negotiate.
+        guard await client.cborDialect() == .cbor2 else { continue }
+
+        // Each arrives at the server as its kind, and comes back the same.
+        let rows = try await client.queryRaw("RETURN $v.map(|$x| type::of($x)); RETURN $v", bindings: ["v": .array(values)])
+        #expect(rows.first?.result == .array(values.map { .string($0.kindName) }), "\(endpoint)")
+        #expect(rows.last?.result == .array(values), "\(endpoint)")
+    }
+}
+
+@Test
+func integration_plainCBORSendsThe4_0KindsInAFormTheServerReadsBack() async throws {
+    guard IntegrationEnv.enabled else { return }
+
+    for endpoint in integrationEndpoints {
+        let client = try await integrationClient(endpoint, options: .init(negotiatesCBOR2: false))
+        defer { Task { await client.close() } }
+        // The kinds need a 4.0 server.
+        guard try await !isBefore4(client) else { continue }
+
+        // A date, a timestamp and a bigdecimal that fits a decimal go into
+        // fields of their type as they are; the others are text to cast.
+        let rows = try await client.queryRaw(
+            """
+            DEFINE TABLE kinds SCHEMAFULL;
+            DEFINE FIELD d ON kinds TYPE date;
+            DEFINE FIELD ts ON kinds TYPE timestamp;
+            DEFINE FIELD bd ON kinds TYPE bigdecimal;
+            DEFINE FIELD t ON kinds TYPE time;
+            DEFINE FIELD iv ON kinds TYPE interval;
+            CREATE ONLY kinds:1 SET d = $d, ts = $ts, bd = $bd, t = <time>$t, iv = <interval>$iv
+                RETURN VALUE [<string>d, <string>ts, <string>bd, <string>t, <string>iv];
+            RETURN string::matches("abc", <regex>$re);
+            """,
+            bindings: [
+                "d": .date(daysSinceEpoch: 19_782),
+                "ts": .timestamp(seconds: 1_704_110_400, nanoseconds: 1),
+                "bd": .bigDecimal("1.5"),
+                "t": .time(nanoseconds: 45_296_789_000_000),
+                "iv": .interval(months: 14, days: 3, microseconds: 14_706_500_000),
+                "re": .regex("a.*"),
+            ]
+        )
+        #expect(await client.cborDialect() == .cbor)
+        #expect(rows.count == 8, "\(endpoint)")
+        guard rows.count == 8 else { continue }
+        #expect(rows[6].result == .array([
+            .string("2024-02-29"), .string("2024-01-01T12:00:00.000000001"), .string("1.5"),
+            .string("12:34:56.789"), .string("P1Y2M3DT4H5M6.5S"),
+        ]), "\(endpoint) \(rows[6])")
+        #expect(rows[7].result == .bool(true), "\(endpoint)")
+    }
+}
+
+@Test
 func integration_geometryRoundTripsInTheServersForm() async throws {
     guard IntegrationEnv.enabled else { return }
 

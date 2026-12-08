@@ -202,6 +202,30 @@ public indirect enum SurrealValue: Sendable, Hashable, Codable {
     case decimal(String)
     case duration(String)
 
+    // The next six kinds travel as themselves only over `cbor.2`. Plain
+    // `cbor` and JSON carry each as another kind or as text; see
+    // `SurrealValue+Temporal.swift`.
+
+    /// SurrealDB 4.0's calendar date, as days since 1970-01-01. The first and
+    /// the last day it holds, -262143-01-01 and +262142-12-31, stand for
+    /// `-infinity` and `infinity`.
+    case date(daysSinceEpoch: Int32)
+    /// SurrealDB 4.0's time of day, as nanoseconds since midnight, up to and
+    /// including 24:00:00.
+    case time(nanoseconds: UInt64)
+    /// SurrealDB 4.0's date and time of day with no time zone, as seconds
+    /// and nanoseconds since 1970-01-01T00:00:00 on that same clock. The
+    /// first and the last instant it holds stand for `-infinity` and
+    /// `infinity`.
+    case timestamp(seconds: Int64, nanoseconds: UInt32)
+    /// SurrealDB 4.0's calendar interval. Each part has its own sign, and
+    /// none carries into another: a month is not a number of days.
+    case interval(months: Int32, days: Int32, microseconds: Int64)
+    /// SurrealDB 4.0's decimal of any precision, as text (`"1.50"`, `"1e40"`).
+    case bigDecimal(String)
+    /// A regular expression: its pattern, in the syntax of Rust's `regex`.
+    case regex(String)
+
     case table(String)
     case recordID(SurrealRecordID)
     case range(SurrealRange)
@@ -277,6 +301,8 @@ public indirect enum SurrealValue: Sendable, Hashable, Codable {
             try container.encode(value)
         case .duration(let value):
             try container.encode(value)
+        case .date, .time, .timestamp, .interval, .bigDecimal, .regex:
+            try container.encode(textForm ?? "")
         case .table(let value):
             try container.encode(value)
         case .recordID(let value):
@@ -354,6 +380,8 @@ public indirect enum SurrealValue: Sendable, Hashable, Codable {
             return value
         case .duration(let value):
             return value
+        case .date, .time, .timestamp, .interval, .bigDecimal, .regex:
+            return textForm ?? ""
         case .table(let value):
             return value
         case .recordID(let value):
@@ -407,6 +435,10 @@ public indirect enum SurrealValue: Sendable, Hashable, Codable {
             return SurrealValue.isDecimalText(value) ? "\(value)dec" : "<decimal>\(SurrealQL.quote(value))"
         case .duration(let value):
             return SurrealValue.isDurationText(value) ? value : "<duration>\(SurrealQL.quote(value))"
+        case .date, .time, .timestamp, .interval, .bigDecimal, .regex:
+            // A cast from the server's text. Apart from `<regex>`, these need
+            // a 4.0 server to parse.
+            return "<\(kindName)>\(SurrealQL.quote(textForm ?? ""))"
         case .table(let value):
             return "type::table(\(SurrealQL.quote(value)))"
         case .recordID(let value):
@@ -439,6 +471,63 @@ public indirect enum SurrealValue: Sendable, Hashable, Codable {
     /// `-?digits[.digits][e[+-]digits]`.
     package static func isDecimalText(_ text: String) -> Bool {
         text.range(of: #"^-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$"#, options: .regularExpression) != nil
+    }
+
+    /// A bigdecimal in the positional text the server writes: no exponent,
+    /// no leading zeros, the scale as written, and a minus sign only on a
+    /// value other than zero. `nil` for text the server refuses: anything but
+    /// an optional sign, digits with an optional point and an optional
+    /// exponent, or a number past its limit of 147455 digits.
+    package static func canonicalBigDecimal(_ text: String) -> String? {
+        let maxDigits = 131_072 + 16_383
+        let zero = UInt8(ascii: "0")
+        var rest = ArraySlice(text.utf8)
+        func digits() -> ArraySlice<UInt8> {
+            let run = rest.prefix { (zero...UInt8(ascii: "9")).contains($0) }
+            rest = rest.dropFirst(run.count)
+            return run
+        }
+        let negative = rest.first == UInt8(ascii: "-")
+        if negative || rest.first == UInt8(ascii: "+") { rest = rest.dropFirst() }
+        let whole = digits()
+        var fraction = ArraySlice<UInt8>()
+        if rest.first == UInt8(ascii: ".") {
+            rest = rest.dropFirst()
+            fraction = digits()
+        }
+        guard !whole.isEmpty || !fraction.isEmpty else { return nil }
+        var exponent = 0
+        if rest.first == UInt8(ascii: "e") || rest.first == UInt8(ascii: "E") {
+            // Int reads the sign, and refuses an exponent with no digits.
+            guard let value = Int(String(decoding: rest.dropFirst(), as: UTF8.self)), (-maxDigits...maxDigits).contains(value) else {
+                return nil
+            }
+            exponent = value
+            rest = []
+        }
+        guard rest.isEmpty else { return nil }
+
+        var coefficient = Array((whole + fraction).drop { $0 == zero })
+        var scale = fraction.count - exponent
+        guard coefficient.count <= maxDigits, scale <= 2 * maxDigits,
+              coefficient.isEmpty || coefficient.count - min(scale, 0) <= maxDigits
+        else { return nil }
+        if coefficient.isEmpty {
+            return scale <= 0 ? "0" : "0." + String(repeating: "0", count: scale)
+        }
+        if scale < 0 {
+            coefficient += Array(repeating: zero, count: -scale)
+            scale = 0
+        }
+        let point = coefficient.count - scale
+        let sign = negative ? "-" : ""
+        if scale == 0 {
+            return sign + String(decoding: coefficient, as: UTF8.self)
+        }
+        if point > 0 {
+            return sign + String(decoding: coefficient[..<point], as: UTF8.self) + "." + String(decoding: coefficient[point...], as: UTF8.self)
+        }
+        return sign + "0." + String(repeating: "0", count: -point) + String(decoding: coefficient, as: UTF8.self)
     }
 
     /// One or more `<digits><unit>` parts, e.g. `1h30m`.

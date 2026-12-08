@@ -151,7 +151,8 @@ private func needsInlining(_ value: SurrealValue, nested: Bool = false) -> Bool 
     switch value {
     case .none, .bytes:
         return true
-    case .datetime, .uuid, .decimal, .duration, .recordID, .table:
+    case .datetime, .uuid, .decimal, .duration, .recordID, .table,
+         .date, .time, .timestamp, .interval, .bigDecimal, .regex:
         return nested
     case .array(let values), .set(let values):
         return values.contains { needsInlining($0, nested: true) }

@@ -34,8 +34,8 @@ struct ConformanceVectorTests {
         try check(vector, dialect: .cbor2)
     }
 
-    /// Every vector in cbor2.yaml carries a sized-number tag, so plain cbor
-    /// must refuse each one.
+    /// Every vector in cbor2.yaml carries a tag only cbor.2 has, so plain
+    /// cbor must refuse each one.
     @Test("cbor2.yaml refused as plain cbor", .enabled(if: ConformanceVectors.available), arguments: ConformanceVectors.load("cbor2.yaml"))
     func cbor2VectorRefusedOverCBOR(_ vector: ConformanceVector) throws {
         #expect(throws: (any Error).self) {

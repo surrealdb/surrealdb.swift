@@ -152,6 +152,8 @@ struct SurrealValueDecoder: Decoder {
             return SurrealValue.iso8601Fractional(date)
         case .file(let file):
             return file.rawValue
+        case .date, .time, .timestamp, .interval, .bigDecimal, .regex:
+            return value.textForm ?? ""
         default:
             throw mismatch(String.self, value, codingPath)
         }
@@ -223,6 +225,12 @@ struct SurrealValueDecoder: Decoder {
         switch value {
         case .datetime(let date):
             return date
+        // The datetimes plain cbor carries these as: midnight UTC of a date,
+        // and a timestamp's wall clock read as UTC.
+        case .date(let days):
+            return Date(timeIntervalSince1970: Double(days) * 86_400)
+        case .timestamp(let seconds, let nanoseconds):
+            return Date(timeIntervalSinceReferenceDate: Double(seconds) - 978_307_200 + Double(nanoseconds) / 1_000_000_000)
         case .string(let text):
             if let date = SurrealValue.parseISO8601(text) {
                 return date
@@ -760,6 +768,12 @@ extension SurrealValue {
         case .uuid: "uuid"
         case .decimal: "decimal"
         case .duration: "duration"
+        case .date: "date"
+        case .time: "time"
+        case .timestamp: "timestamp"
+        case .interval: "interval"
+        case .bigDecimal: "bigdecimal"
+        case .regex: "regex"
         case .table: "table"
         case .recordID: "record id"
         case .range: "range"

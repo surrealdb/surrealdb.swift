@@ -67,9 +67,10 @@ public struct RPCErrorObject: Sendable, Codable {
     }
 }
 
-/// Which CBOR a connection speaks. `cbor.2` is plain `cbor` plus tags 180 to
-/// 188, which SurrealDB 4.0 uses for its sized numbers; for every other value
-/// the bytes are the same.
+/// Which CBOR a connection speaks. `cbor.2` is plain `cbor` plus the tags
+/// SurrealDB 4.0 adds: 180 to 188 for its sized numbers, and 100 and 189 to
+/// 193 for dates, times, timestamps, intervals, bigdecimals and regexes. For
+/// every other value the bytes are the same.
 enum CBORDialect: Sendable, Hashable {
     case cbor
     case cbor2
@@ -107,6 +108,13 @@ enum CBORSurrealCodec {
     static let tagU64 = CBOR.Tag(rawValue: 186)
     static let tagF16 = CBOR.Tag(rawValue: 187)
     static let tagF32 = CBOR.Tag(rawValue: 188)
+
+    static let tagDate = CBOR.Tag(rawValue: 100)
+    static let tagTime = CBOR.Tag(rawValue: 189)
+    static let tagTimestamp = CBOR.Tag(rawValue: 190)
+    static let tagInterval = CBOR.Tag(rawValue: 191)
+    static let tagBigDecimal = CBOR.Tag(rawValue: 192)
+    static let tagRegex = CBOR.Tag(rawValue: 193)
 
     static func encode(_ request: RPCRequest, dialect: CBORDialect = .cbor) throws -> Data {
         var map = CBOR.Map()
@@ -206,6 +214,38 @@ enum CBORSurrealCodec {
             default:
                 return .tagged(tagCustomDuration, .array([.unsignedInt(seconds), .unsignedInt(UInt64(nanos))]))
             }
+        case .date(let days):
+            // Plain cbor has no date or timestamp. The server sends each as
+            // a datetime, and reads a datetime into a field of either type.
+            guard dialect == .cbor2 else {
+                return .tagged(tagCustomDatetime, .array([cborInteger(Int64(days) * 86_400), .unsignedInt(0)]))
+            }
+            return .tagged(tagDate, cborInteger(Int64(days)))
+        case .timestamp(let seconds, let nanoseconds):
+            return .tagged(dialect == .cbor2 ? tagTimestamp : tagCustomDatetime, .array([
+                cborInteger(seconds),
+                .unsignedInt(UInt64(nanoseconds)),
+            ]))
+        case .bigDecimal(let text):
+            let text = SurrealValue.canonicalBigDecimal(text) ?? text
+            if dialect == .cbor2 {
+                return .tagged(tagBigDecimal, .utf8String(text))
+            }
+            // As the server sends it over plain cbor: a decimal when it fits
+            // one, and text when it doesn't.
+            return DecimalText.fits(text) ? .tagged(tagStringDecimal, .utf8String(text)) : .utf8String(text)
+        case .time(let nanoseconds) where dialect == .cbor2:
+            return .tagged(tagTime, .unsignedInt(nanoseconds))
+        case .interval(let months, let days, let microseconds) where dialect == .cbor2:
+            return .tagged(tagInterval, .array([cborInteger(Int64(months)), cborInteger(Int64(days)), cborInteger(microseconds)]))
+        case .regex(let pattern) where dialect == .cbor2:
+            return .tagged(tagRegex, .utf8String(pattern))
+        case .time, .interval, .regex:
+            // Plain cbor has nothing a server reads back as one of these (it
+            // sends a time as a duration, which no cast turns into a time),
+            // so they go as text, which `<time>`, `<interval>` and `<regex>`
+            // cast.
+            return .utf8String(value.textForm ?? "")
         case .table(let value):
             return .tagged(tagTable, .utf8String(value))
         case .recordID(let value):
@@ -469,8 +509,46 @@ enum CBORSurrealCodec {
                 throw SurrealError.invalidResponse("CBOR tag \(tag.rawValue) (a sized number) is only valid on cbor.2.")
             }
             return .sized(try decodeSized(tag: tag, value: value))
+        case tagDate, tagTime, tagTimestamp, tagInterval, tagBigDecimal, tagRegex:
+            guard dialect == .cbor2 else {
+                throw SurrealError.invalidResponse("CBOR tag \(tag.rawValue) is only valid on cbor.2.")
+            }
+            guard let decoded = decodeCBOR2Kind(tag: tag, value: value), decoded.isWithinServerLimits else {
+                throw SurrealError.invalidResponse("CBOR tag \(tag.rawValue) doesn't hold a value of its kind.")
+            }
+            return decoded
         default:
             throw SurrealError.invalidResponse("Unknown CBOR tag \(tag.rawValue).")
+        }
+    }
+
+    /// A date, time, timestamp, interval, bigdecimal or regex from what its
+    /// tag holds: integers that fit the kind's parts, or text. `nil` for any
+    /// other content. The caller checks the value's range.
+    private static func decodeCBOR2Kind(tag: CBOR.Tag, value: CBOR) -> SurrealValue? {
+        switch (tag, value) {
+        case (tagDate, _):
+            guard let days: Int32 = exactInteger(value) else { return nil }
+            return .date(daysSinceEpoch: days)
+        case (tagTime, _):
+            guard let nanoseconds: UInt64 = exactInteger(value) else { return nil }
+            return .time(nanoseconds: nanoseconds)
+        case (tagTimestamp, .array(let parts)) where parts.count == 2:
+            guard let seconds: Int64 = exactInteger(parts[0]), let nanoseconds: UInt32 = exactInteger(parts[1]) else { return nil }
+            return .timestamp(seconds: seconds, nanoseconds: nanoseconds)
+        case (tagInterval, .array(let parts)) where parts.count == 3:
+            guard let months: Int32 = exactInteger(parts[0]), let days: Int32 = exactInteger(parts[1]),
+                  let microseconds: Int64 = exactInteger(parts[2])
+            else { return nil }
+            return .interval(months: months, days: days, microseconds: microseconds)
+        case (tagBigDecimal, .utf8String(let text)):
+            // The server reads an exponent but sends positional text; so
+            // does this, which makes equal values compare equal.
+            return SurrealValue.canonicalBigDecimal(text).map(SurrealValue.bigDecimal)
+        case (tagRegex, .utf8String(let pattern)):
+            return .regex(pattern)
+        default:
+            return nil
         }
     }
 
@@ -635,7 +713,7 @@ enum CBORSurrealCodec {
 
     /// The whole seconds since 1970 a datetime can have: the server's range,
     /// -262143-01-01T00:00:00Z to +262142-12-31T23:59:59.999999999Z.
-    static let datetimeSeconds: ClosedRange<Int64> = -8_334_601_228_800...8_210_266_876_799
+    static let datetimeSeconds = SurrealValue.timestampSeconds
 
     /// Whether tag 12 can carry `date`: it must be within `datetimeSeconds`.
     static func canEncode(_ date: Date) -> Bool {
@@ -647,9 +725,9 @@ enum CBORSurrealCodec {
 
     /// Throws for a value anywhere in `value` that has no wire form 4.0
     /// accepts: a datetime tag 12 can't carry, a duration whose text doesn't
-    /// parse, or a decimal that isn't one. Tag 13 (a duration as text) used
-    /// to carry the bad duration for the server to reject; 4.0 refuses that
-    /// tag outright, so the SDK reports it itself.
+    /// parse, a decimal or bigdecimal that isn't one, or a date, time or
+    /// timestamp outside its range. The server refuses each of these, and
+    /// tag 13 (a duration as text) outright, so the SDK reports them itself.
     static func checkEncodable(_ value: SurrealValue) throws {
         switch value {
         case .datetime(let date) where !canEncode(date):
@@ -658,6 +736,10 @@ enum CBORSurrealCodec {
             throw EncodingError.invalidValue(text, .init(codingPath: [], debugDescription: "\"\(text)\" is not a valid SurrealDB duration (for example 1h30m, 500ms, 2w)."))
         case .decimal(let text) where !(SurrealValue.isDecimalText(text) && DecimalText.fits(text)):
             throw EncodingError.invalidValue(text, .init(codingPath: [], debugDescription: "\(text) is not a SurrealDB decimal."))
+        case .date, .time, .timestamp, .bigDecimal:
+            guard value.isWithinServerLimits else {
+                throw EncodingError.invalidValue(value, .init(codingPath: [], debugDescription: "\(value) is not a SurrealDB \(value.kindName)."))
+            }
         case .array(let values), .set(let values):
             try values.forEach(checkEncodable)
         case .object(let fields):
