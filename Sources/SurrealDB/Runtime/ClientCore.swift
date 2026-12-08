@@ -4,6 +4,11 @@ actor SurrealClientCore {
     private let engine: any RPCEngine
     private var rootSession: SessionContext
     private var sessions: [SessionID: SessionContext] = [:]
+    /// The server's refusal of a session's stored token (the root session's
+    /// under `nil`), from when it was last sent on a new connection. The
+    /// session is signed out on the server; its requests throw the refusal
+    /// until it signs in or out again.
+    private var refusedTokens: [SessionID?: RPCErrorObject] = [:]
     private var reconnectReplayTask: Task<Void, Never>?
     private var activeReplay: Task<Void, Never>?
     /// Open live streams, by a local token that stays the same when a
@@ -172,6 +177,9 @@ actor SurrealClientCore {
         }
 
         let sourceContext = try sessionContext(for: source)
+        if let source, let refusal = refusedTokens[source] {
+            throw SurrealError.serverError(refusal)
+        }
         let newID = SessionID()
 
         try await sendAttach(newID)
@@ -208,8 +216,10 @@ actor SurrealClientCore {
             )
         }
 
-        _ = try await rpc("detach", session: id)
+        // Sent whatever the state of the session's token: closing it needs none.
+        _ = try await rpc("detach", session: id, anonymous: true)
         sessions.removeValue(forKey: id)
+        refusedTokens[id] = nil
     }
 
     func listSessions() async throws -> [SessionID] {
@@ -283,17 +293,18 @@ actor SurrealClientCore {
     /// server. Throws on the first failure unless `stopOnError` is false, as
     /// for a reconnect, where one failed step shouldn't skip the rest.
     /// A token the server refuses is not a failure: the session is left
-    /// signed out and the token forgotten.
+    /// signed out, the token forgotten and the refusal kept for its requests.
     private func apply(session: SessionID?, context: SessionContext, stopOnError: Bool = true) async throws {
         func step(_ method: String, _ params: [SurrealValue]) async throws {
             do {
                 _ = try await performRPC(method, params: params, session: session)
-            } catch SurrealError.serverError where method == "authenticate" {
+            } catch SurrealError.serverError(let refusal) where method == "authenticate" {
                 // The server would refuse this token every time. Throwing
                 // would fail every connect(), and only a connected client
                 // can sign in again.
-                setSessionContext(for: session) { stored in
-                    if stored.accessToken == context.accessToken { stored.accessToken = nil }
+                if (try? sessionContext(for: session))?.accessToken == context.accessToken {
+                    setSessionContext(for: session) { $0.accessToken = nil }
+                    refusedTokens[session] = refusal
                 }
             } catch where !stopOnError {
                 return
@@ -344,7 +355,7 @@ actor SurrealClientCore {
         let response = try await rpc("signin", params: [payload], session: session, anonymous: true)
 
         let tokens = try parseAuthTokens(response)
-        setSessionContext(for: session) { $0.accessToken = tokens.access }
+        setAccessToken(tokens.access, session: session)
         return tokens
     }
 
@@ -354,7 +365,7 @@ actor SurrealClientCore {
         let response = try await rpc("signup", params: [payload], session: session, anonymous: true)
 
         let tokens = try parseAuthTokens(response)
-        setSessionContext(for: session) { $0.accessToken = tokens.access }
+        setAccessToken(tokens.access, session: session)
         return tokens
     }
 
@@ -362,12 +373,21 @@ actor SurrealClientCore {
     // sent without it: over HTTP a stale one gets the request refused.
     func authenticate(_ token: String, session: SessionID?) async throws {
         _ = try await rpc("authenticate", params: [.string(token)], session: session, anonymous: true)
-        setSessionContext(for: session) { $0.accessToken = token }
+        setAccessToken(token, session: session)
     }
 
     func invalidate(session: SessionID?) async throws {
+        // Signing out is one of the answers to a refused token.
+        refusedTokens[session] = nil
         _ = try await rpc("invalidate", session: session)
-        setSessionContext(for: session) { $0.accessToken = nil }
+        setAccessToken(nil, session: session)
+    }
+
+    /// Stores the token the session now holds on the server, or none. A
+    /// refusal of an earlier token no longer describes the session.
+    private func setAccessToken(_ token: String?, session: SessionID?) {
+        setSessionContext(for: session) { $0.accessToken = token }
+        refusedTokens[session] = nil
     }
 
     /// Defines `$name` on the server for this session (`let`). The value is
@@ -439,7 +459,7 @@ actor SurrealClientCore {
         // off this request without forgetting it, in case refresh fails.
         let response = try await rpc("refresh", params: [tokens.surrealValue], session: session, anonymous: true)
         let refreshed = try parseAuthTokens(response)
-        setSessionContext(for: session) { $0.accessToken = refreshed.access }
+        setAccessToken(refreshed.access, session: session)
         return refreshed
     }
 
@@ -470,6 +490,7 @@ actor SurrealClientCore {
     /// Clears the session on the server: namespace, database, authentication
     /// and variables.
     func reset(session: SessionID?) async throws {
+        refusedTokens[session] = nil
         if serverKeepsState {
             _ = try await rpc("reset", session: session)
         }
@@ -692,6 +713,11 @@ actor SurrealClientCore {
         if let activeReplay {
             await activeReplay.value
         }
+        // Signed out by the server, not by the caller: running the request
+        // without the authority the caller expects would hide that.
+        if !anonymous, let refusal = refusedTokens[session] {
+            throw SurrealError.serverError(refusal)
+        }
 
         return try await performRPC(method, params: params, session: session, txn: txn, anonymous: anonymous)
     }
@@ -889,8 +915,8 @@ extension SurrealClientCore {
 
     /// After a reconnect, and after the sessions have been replayed: re-issue
     /// every live query on the new connection and move its stream to the new
-    /// id. A query that can't be re-issued (or was attached with `liveOf`)
-    /// has its stream finished.
+    /// id. A query that can't be re-issued (one attached with `liveOf`, or
+    /// one whose session the server has signed out) has its stream finished.
     func resubscribeLiveQueries() async {
         guard let liveEngine = engine as? any LiveRPCEngine else { return }
         for (token, subscription) in liveSubscriptions {
@@ -899,6 +925,10 @@ extension SurrealClientCore {
             do {
                 guard let query = subscription.query else {
                     throw SurrealError.unsupportedFeature("liveOf streams can't be re-issued.")
+                }
+                // Re-issued now, it would run signed out.
+                if let refusal = refusedTokens[subscription.session] {
+                    throw SurrealError.serverError(refusal)
                 }
                 newID = try await registerLiveQuery(sql: query.sql, bindings: query.bindings, session: subscription.session, gated: false)
             } catch let error where Self.isTransportFailure(error) {

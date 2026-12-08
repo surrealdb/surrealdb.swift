@@ -386,7 +386,7 @@ Session state is tracked per client instance: `session(id:)` only works for ids 
 
 When the WebSocket reconnects after a drop, the client automatically re-attaches every session and replays its namespace/database selection, authentication and variables. Live queries started with `live(_:)` are re-issued on the new connection and their streams carry on, so don't re-open them; streams from `liveOf(_:as:)` finish, since the SDK doesn't know their query. Notifications sent while the connection was down are lost.
 
-A stored token the server no longer accepts, such as one that has expired, is dropped when the client connects or reconnects. The session is then signed out, and `signin` or `authenticate` signs it in again.
+A stored token the server no longer accepts, such as one that has expired, is dropped when the client connects or reconnects. The server has then signed the session out, and the client doesn't hide that: calls on the session throw the server's error (`SurrealError.isTokenExpired` tells an expiry from other refusals) until you call `signin`, `signup`, `authenticate`, `invalidate` or `reset` on it, and its live streams finish.
 
 `SurrealSession` conforms to the same `SurrealQueryable`/`SurrealLiveQueryable` protocols as `SurrealClient`, so every query, CRUD, and live-query method shown elsewhere in this README works identically on a session.
 

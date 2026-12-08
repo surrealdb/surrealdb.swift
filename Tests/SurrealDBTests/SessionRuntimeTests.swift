@@ -308,6 +308,32 @@ func core_reconnectReplayRestoresStateWithoutDeadlockingAndGatesCalls() async th
 }
 
 @Test
+func core_aTokenRefusedAfterAReconnectFailsTheSessionsCallsUntilItAuthenticatesAgain() async throws {
+    let engine = MockSessionEngine()
+    let core = SurrealClientCore(engine: engine, sessionContext: SessionContext(accessToken: "token"))
+    try await core.connect()
+    try await waitUntil { await engine.hasSubscriber() }
+
+    await engine.failNext("authenticate")
+    await engine.fireReconnect()
+    try await waitUntil { await engine.count(of: "authenticate") == 2 }
+
+    // The server has signed the session out. Its calls say so instead of
+    // running as an anonymous user.
+    do {
+        _ = try await core.queryRaw("RETURN 1;", bindings: [:], session: nil)
+        Issue.record("Expected the server's refusal of the token")
+    } catch SurrealError.serverError(let refusal) {
+        #expect(refusal.message == "injected failure")
+    }
+    #expect(await engine.count(of: "query") == 0)
+    #expect(try await core.sessionContext(for: nil).accessToken == nil)
+
+    try await core.authenticate("fresh", session: nil)
+    #expect(try await core.queryRaw("RETURN 1;", bindings: [:], session: nil).count == 1)
+}
+
+@Test
 func core_reconnectReplayReattachesForkedSessions() async throws {
     let engine = MockSessionEngine()
     let core = SurrealClientCore(engine: engine)
