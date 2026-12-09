@@ -163,7 +163,7 @@ for await status in client.connectionStatusUpdates() {
 
 The stream starts with the current status. `client.connectionStatus` reads it without waiting. After a reconnect, `.connected` comes once the sessions and live queries are restored.
 
-`connect()` waits for the server to answer before returning, and throws if it can't be reached within `pongTimeout`. Calls made from other tasks while `connect()` is in progress wait until it has set the session up (or failed), for at most `requestTimeout`. A connection whose server stops answering pings for `pongTimeout` is treated as dropped. After a drop, the client retries up to `maxReconnectAttempts` times, doubling the delay from `reconnectBaseDelay` up to `reconnectMaxDelay`, then gives up; calling `connect()` again starts over.
+`connect()` waits for the server to answer before returning, and throws if it can't be reached within `pongTimeout`. Calls made from other tasks while `connect()` is in progress, or while the client reconnects, wait until the session is back on the connection, or the attempt has failed, for at most `requestTimeout`. A connection whose server stops answering pings for `pongTimeout` is treated as dropped. After a drop, the client retries up to `maxReconnectAttempts` times, doubling the delay from `reconnectBaseDelay` up to `reconnectMaxDelay`, then gives up; calling `connect()` again starts over.
 
 ### Wire Protocol
 

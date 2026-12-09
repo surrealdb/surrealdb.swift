@@ -29,7 +29,8 @@ actor SurrealClientCore {
     /// it was cut short.
     private var closeCount = 0
     private let checkServerVersion: Bool
-    /// Bounds how long a call waits for `connect()` to set the connection up.
+    /// Bounds how long a call waits for `connect()` or a reconnect to set the
+    /// connection up.
     private let requestTimeout: TimeInterval
     let status: ConnectionStatusBroadcaster
 
@@ -794,15 +795,25 @@ actor SurrealClientCore {
         return try await performRPC(method, params: params, session: session, txn: txn, anonymous: anonymous)
     }
 
-    /// Holds a call while `connect()` sets the connection up, so that it
-    /// doesn't reach the server before the session does. It goes on once the
-    /// client is connected, or disconnected, when it fails as any call made
-    /// then does. `requestTimeout` and cancellation bound the wait.
+    /// Holds a call while `connect()` or a reconnect sets the connection
+    /// up, so that it doesn't reach the server before the session does. It
+    /// goes on once the client is connected, or disconnected, when it fails
+    /// as any call made then does. `requestTimeout` and cancellation bound
+    /// the wait.
     func awaitConnection() async throws {
-        guard status.current == .connecting else { return }
+        guard Self.isSettingUp(status.current) else { return }
         let status = self.status
         try await withTimeout(seconds: requestTimeout) {
-            for await current in status.updates() where current != .connecting { return }
+            for await current in status.updates() where !Self.isSettingUp(current) { return }
+        }
+    }
+
+    private static func isSettingUp(_ status: SurrealConnectionStatus) -> Bool {
+        switch status {
+        case .connecting, .reconnecting:
+            return true
+        case .connected, .disconnected:
+            return false
         }
     }
 

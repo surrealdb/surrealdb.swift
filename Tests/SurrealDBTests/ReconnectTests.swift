@@ -262,3 +262,30 @@ func integration_cancellingConnectAbandonsTheHandshake() async throws {
     try await authenticateIfNeeded(client)
     #expect(try await client.queryRaw("RETURN 1;").first?.result == .int(1))
 }
+
+@Test
+func integration_callsDuringAReconnectWaitForIt() async throws {
+    guard IntegrationEnv.canProxy else { return }
+
+    let proxy = TCPProxy(upstream: IntegrationEnv.host)
+    try await proxy.start()
+    defer { proxy.shutdown() }
+    let client = try await proxiedClient(proxy, options: .init(reconnectBaseDelay: 0.05, reconnectMaxDelay: 0.1))
+    defer { Task { await client.close() } }
+    try await client.set("x", value: .int(42))
+
+    proxy.setRejecting(true)
+    proxy.dropConnections()
+    #expect(await eventually {
+        if case .reconnecting = client.connectionStatus { return true }
+        return false
+    })
+
+    // Sent once the session is back on the new connection, not refused.
+    let query = Task { try await client.queryRaw("RETURN [$x, session::db()];") }
+    try await Task.sleep(nanoseconds: 300_000_000)
+    proxy.setRejecting(false)
+    let row = try await query.value.first
+    #expect(row?.status == .ok)
+    #expect(row?.result == .array([.int(42), .string(IntegrationEnv.database)]))
+}

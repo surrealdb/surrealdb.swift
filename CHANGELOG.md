@@ -48,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `SurrealQL.escapeIdent(_:)`, `SurrealQL.escapeFieldPath(_:)` and `SurrealQL.quote(_:)` for callers writing their own SurrealQL.
 
 ### Fixed
+- A call made while the WebSocket was reconnecting failed at once with `SurrealError.notConnected`. It now waits for the reconnect and the session restore, for at most `requestTimeout`, and fails only if the client gives up reconnecting.
 - A call made from another task while `connect()` was still applying the namespace, database, token and variables reached the server before them, and ran anonymously in no namespace. Calls made during `connect()` now wait until it has finished, for at most `requestTimeout`.
 - `close()` kept the sign-in, namespace, database, variables and sessions, and the next `connect()` restored them, so a client closed by one user reconnected as that user. `close()` now forgets them; the next `connect()` starts from the `SessionContext` the client was created with.
 - The query macros failed to compile with more than one argument (`#select(Person.self, where: …)`): the expansion doubled the commas between arguments. The README's transaction examples, which appended `#create` and `#update` without binding their `$content`, now bind it.
