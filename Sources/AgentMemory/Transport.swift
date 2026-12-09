@@ -313,11 +313,11 @@ public actor AgentMemoryTransport {
                 var parser = SSEParser()
                 do {
                     for try await line in lineStream {
-                        if let chunk = parser.consume(line) {
+                        if let chunk = try parser.consume(line) {
                             continuation.yield(chunk)
                         }
                     }
-                    if let chunk = parser.flush() {
+                    if let chunk = try parser.flush() {
                         continuation.yield(chunk)
                     }
                     continuation.finish()

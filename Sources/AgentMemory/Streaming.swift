@@ -50,8 +50,9 @@ struct SSEParser {
     private var dataLines: [String] = []
 
     /// Feeds one line (without its trailing newline) and returns a chunk when a
-    /// complete frame has been seen.
-    mutating func consume(_ rawLine: String) -> ChatChunk? {
+    /// complete frame has been seen. Throws an ``AgentMemoryError`` of kind
+    /// `.stream` for a frame that reports a failure.
+    mutating func consume(_ rawLine: String) throws -> ChatChunk? {
         let line = rawLine.hasSuffix("\r") ? String(rawLine.dropLast()) : rawLine
 
         if line.isEmpty {
@@ -59,7 +60,7 @@ struct SSEParser {
                 event = nil
                 return nil
             }
-            let chunk = Self.frame(event: event, payload: dataLines.joined(separator: "\n"))
+            let chunk = try Self.frame(event: event, payload: dataLines.joined(separator: "\n"))
             event = nil
             dataLines = []
             return chunk
@@ -79,23 +80,32 @@ struct SSEParser {
     }
 
     /// Dispatches any buffered frame at end of stream.
-    mutating func flush() -> ChatChunk? {
+    mutating func flush() throws -> ChatChunk? {
         guard !dataLines.isEmpty else { return nil }
-        let chunk = Self.frame(event: event, payload: dataLines.joined(separator: "\n"))
+        let chunk = try Self.frame(event: event, payload: dataLines.joined(separator: "\n"))
         event = nil
         dataLines = []
         return chunk
     }
 
-    private static func frame(event: String?, payload: String) -> ChatChunk {
+    private static func frame(event: String?, payload: String) throws -> ChatChunk {
         if payload == "[DONE]" {
             return ChatChunk(done: true)
         }
-        guard
-            let data = payload.data(using: .utf8),
-            let json = try? JSONDecoder().decode(JSONValue.self, from: data),
-            case .object(let obj) = json
-        else {
+        let json = try? JSONDecoder().decode(JSONValue.self, from: Data(payload.utf8))
+        let object = json?.asObject
+
+        // The stream opened with a 200, so a failure after the headers can only
+        // arrive as a frame. Throwing keeps it from reading as a finished reply.
+        if event == "error" || object?["error"]?.asString != nil {
+            throw AgentMemoryError(
+                kind: .stream,
+                status: 0,
+                title: "Chat stream failed",
+                detail: object?["error"]?.asString ?? "The server ended the stream with an error."
+            )
+        }
+        guard let json, let obj = object else {
             return ChatChunk(delta: payload)
         }
 

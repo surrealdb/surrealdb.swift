@@ -64,4 +64,30 @@ import Testing
         }
         #expect(deltas == ["", "Hel", "lo", ""])
     }
+
+    static let errorFrames: [(frame: String, detail: String)] = [
+        ("event: error\ndata: {\"error\":\"provider timed out\"}", "provider timed out"),
+        ("data: {\"error\":\"quota exhausted\"}", "quota exhausted"),
+        ("event: error\ndata: not json", "The server ended the stream with an error.")
+    ]
+
+    @Test(arguments: errorFrames)
+    func chatStreamThrowsAnErrorFrame(frame: String, detail: String) async throws {
+        let http = MockHTTPClient()
+        http.enqueue(.text("event: chunk\ndata: {\"text\":\"Hel\"}\n\n\(frame)\n\nevent: chunk\ndata: {\"text\":\"lo\"}\n\n"))
+        var deltas: [String] = []
+        do {
+            for try await chunk in try await client(http).chatStream("hi") {
+                deltas.append(chunk.delta)
+            }
+            Issue.record("the stream ended without an error")
+        } catch let error as AgentMemoryError {
+            #expect(error.kind == .stream)
+            #expect(error.isStream)
+            #expect(error.status == 0)
+            #expect(error.title == "Chat stream failed")
+            #expect(error.detail == detail)
+        }
+        #expect(deltas == ["Hel"])
+    }
 }

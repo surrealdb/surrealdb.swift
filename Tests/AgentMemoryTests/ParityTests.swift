@@ -188,10 +188,10 @@ final class ParityTests: XCTestCase {
         XCTAssertEqual(body["stream"] as? Bool, true)
     }
 
-    func testSSEParserDoneSentinel() {
+    func testSSEParserDoneSentinel() throws {
         var parser = SSEParser()
-        XCTAssertNil(parser.consume("data: [DONE]"))
-        let chunk = parser.consume("")
+        XCTAssertNil(try parser.consume("data: [DONE]"))
+        let chunk = try parser.consume("")
         XCTAssertEqual(chunk?.done, true)
     }
 

@@ -9,6 +9,8 @@ public struct AgentMemoryError: Error, Sendable, Equatable {
         case validation
         case rateLimit
         case server
+        /// The server reported a failure part-way through a chat stream (status 0).
+        case stream
     }
 
     public let kind: Kind
@@ -46,6 +48,7 @@ public struct AgentMemoryError: Error, Sendable, Equatable {
     public var isValidation: Bool { kind == .validation }
     public var isRateLimit: Bool { kind == .rateLimit }
     public var isServer: Bool { kind == .server }
+    public var isStream: Bool { kind == .stream }
 }
 
 extension AgentMemoryError: LocalizedError {
