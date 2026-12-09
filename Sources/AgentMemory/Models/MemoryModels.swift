@@ -285,8 +285,8 @@ public struct RetrievalStats: Sendable, Codable, Equatable {
 
 public struct TierCounts: Sendable, Codable, Equatable {
     public let direct: Int
+    public let escalated: Int
     public let hybrid: Int
-    public let fullContext: Int
 }
 
 public struct SourceKindCount: Sendable, Codable, Equatable {
