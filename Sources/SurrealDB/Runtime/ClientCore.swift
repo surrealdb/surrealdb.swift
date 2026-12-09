@@ -912,7 +912,16 @@ extension SurrealClientCore {
         // Keep their values now, so a re-issue after a reconnect filters the
         // same way even if they've changed since.
         let captured = try sessionContext(for: session).variables.merging(query.bindings) { _, explicit in explicit }
-        let queryID = try await registerLiveQuery(sql: query.sql, bindings: query.bindings, session: session, gated: true)
+        // Registered from a task of its own: if the caller is cancelled after
+        // the server has registered the query, its id still comes back, and
+        // the query is killed rather than left running.
+        let queryID = try await Task {
+            try await self.registerLiveQuery(sql: query.sql, bindings: query.bindings, session: session, gated: true)
+        }.value
+        if Task.isCancelled {
+            _ = await Task { try? await self.kill(liveQueryID: queryID, session: session) }.value
+            throw CancellationError()
+        }
         let subscription = LiveSubscription(query: LiveSubscription.Query(sql: query.sql, bindings: captured), session: session, serverID: queryID)
         return await stream(for: subscription, engine: liveEngine, as: T.self)
     }

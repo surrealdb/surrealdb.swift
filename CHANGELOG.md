@@ -48,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `SurrealQL.escapeIdent(_:)`, `SurrealQL.escapeFieldPath(_:)` and `SurrealQL.quote(_:)` for callers writing their own SurrealQL.
 
 ### Fixed
+- Cancelling the task that called `live(_:)` while the `LIVE SELECT` was on its way left the live query running on the server, with nothing listening to it. The query is now killed once the server has registered it, and `live(_:)` throws `CancellationError`.
 - A call made while the WebSocket was reconnecting failed at once with `SurrealError.notConnected`. It now waits for the reconnect and the session restore, for at most `requestTimeout`, and fails only if the client gives up reconnecting.
 - A call made from another task while `connect()` was still applying the namespace, database, token and variables reached the server before them, and ran anonymously in no namespace. Calls made during `connect()` now wait until it has finished, for at most `requestTimeout`.
 - `close()` kept the sign-in, namespace, database, variables and sessions, and the next `connect()` restored them, so a client closed by one user reconnected as that user. `close()` now forgets them; the next `connect()` starts from the `SessionContext` the client was created with.

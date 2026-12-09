@@ -259,6 +259,35 @@ func integration_reissuedLiveQueriesKeepTheirVariables() async throws {
 }
 
 @Test
+func integration_cancellingLiveWhileItRegistersKillsTheQuery() async throws {
+    guard IntegrationEnv.canProxy else { return }
+
+    let proxy = TCPProxy(upstream: IntegrationEnv.host)
+    try await proxy.start()
+    defer { proxy.shutdown() }
+    let client = try await integrationClient("ws://127.0.0.1:\(proxy.port)")
+    defer { Task { await client.close() } }
+    _ = try await client.queryRaw("DEFINE TABLE t SCHEMALESS;")
+
+    // Cancelled while the LIVE SELECT is on its way: the server still
+    // registers it.
+    proxy.setHeld(true)
+    let registering = Task { try await client.live(LiveQuery<SurrealValue>(sql: "LIVE SELECT * FROM t;")) }
+    try await Task.sleep(nanoseconds: 200_000_000)
+    registering.cancel()
+    proxy.setHeld(false)
+    await #expect(throws: CancellationError.self) { _ = try await registering.value }
+
+    try await Task.sleep(nanoseconds: 300_000_000)
+    let info = try await client.queryRaw("INFO FOR TABLE t;").first?.result
+    guard case .object(let fields)? = info, case .object(let lives)? = fields["lives"] else {
+        Issue.record("Unexpected INFO FOR TABLE: \(String(describing: info))")
+        return
+    }
+    #expect(lives.isEmpty)
+}
+
+@Test
 func integration_aFailedManualReconnectFinishesLiveStreams() async throws {
     guard IntegrationEnv.canProxy else { return }
 
