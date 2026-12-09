@@ -219,3 +219,23 @@ func integration_aCancelledStateChangeWithNoTimeoutResetsTheSocket() async throw
         (try? await client.queryRaw("RETURN session::db();").first?.result) == .string(IntegrationEnv.database)
     })
 }
+
+@Test
+func integration_importAndExportOutlastTheRequestTimeout() async throws {
+    guard IntegrationEnv.canProxy else { return }
+
+    let proxy = TCPProxy(upstream: IntegrationEnv.host)
+    try await proxy.start()
+    defer { proxy.shutdown() }
+    let client = try await stalledClient("http", proxy: proxy, timeout: 1)
+    defer { Task { await client.close() } }
+
+    // Late past requestTimeout: the server stops a dump the client gives up on.
+    proxy.setHeld(true)
+    let imported = Task { try await client.import("OPTION IMPORT; UPSERT held:1;") }
+    let exported = Task { try await client.export() }
+    try await Task.sleep(nanoseconds: 2_000_000_000)
+    proxy.setHeld(false)
+    try await imported.value
+    #expect(try await exported.value.contains("OPTION IMPORT;"))
+}

@@ -361,13 +361,15 @@ extension SurrealSessionScoped {
     /// selected database over HTTP (`POST /import`). The dump must start
     /// with `OPTION IMPORT;`, as exports do. The import isn't transactional:
     /// if some statements fail, the rest still apply and this throws
-    /// `SurrealError.importFailed` listing the failures.
+    /// `SurrealError.importFailed` listing the failures. It runs as long as
+    /// the dump takes: `requestTimeout` doesn't apply.
     public func `import`(_ sql: String) async throws {
         try await scope.core.importSQL(sql, session: scope.session)
     }
 
     /// Exports the selected database as SurrealQL over HTTP (`/export`).
-    /// With no options, everything is exported.
+    /// With no options, everything is exported. It runs as long as the dump
+    /// takes: `requestTimeout` doesn't apply.
     public func export(_ options: SurrealExportOptions? = nil) async throws -> String {
         try await scope.core.export(options, session: scope.session)
     }

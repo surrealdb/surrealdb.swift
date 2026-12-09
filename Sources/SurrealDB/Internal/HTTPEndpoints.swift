@@ -3,6 +3,8 @@ import Foundation
 /// The server's plain HTTP routes (`/health`, `/import`, `/export`), which
 /// both transports reach over HTTP. `baseURL` is the server root: the RPC
 /// endpoint without `/rpc`, with `ws`/`wss` mapped to `http`/`https`.
+/// `timeout` bounds the health check; an import or export runs as long as
+/// the dump takes, as the server stops one the client stops waiting for.
 struct HTTPEndpoints: Sendable {
     let baseURL: URL
     let timeout: TimeInterval
@@ -34,7 +36,8 @@ struct HTTPEndpoints: Sendable {
             body: Data(sql.utf8),
             contentType: "text/plain",
             accept: "application/cbor",
-            session: session
+            session: session,
+            timeout: 0
         )
         switch status {
         case 200..<300:
@@ -74,10 +77,11 @@ struct HTTPEndpoints: Sendable {
                 method: "POST",
                 body: try JSONSerialization.data(withJSONObject: options.jsonObject, options: [.sortedKeys]),
                 contentType: "application/json",
-                session: session
+                session: session,
+                timeout: 0
             )
         } else {
-            data = try await request("export", method: "GET", session: session)
+            data = try await request("export", method: "GET", session: session, timeout: 0)
         }
         guard let text = String(data: data, encoding: .utf8) else {
             throw SurrealError.invalidResponse("The export was not UTF-8 text.")
@@ -93,9 +97,10 @@ struct HTTPEndpoints: Sendable {
         body: Data? = nil,
         contentType: String? = nil,
         accept: String? = nil,
-        session: SessionContext? = nil
+        session: SessionContext? = nil,
+        timeout: TimeInterval? = nil
     ) async throws -> Data {
-        let (data, status) = try await send(path, method: method, body: body, contentType: contentType, accept: accept, session: session)
+        let (data, status) = try await send(path, method: method, body: body, contentType: contentType, accept: accept, session: session, timeout: timeout)
         guard (200..<300).contains(status) else {
             throw SurrealError.httpError(statusCode: status, body: String(data: data, encoding: .utf8) ?? "")
         }
@@ -103,16 +108,18 @@ struct HTTPEndpoints: Sendable {
     }
 
     /// Sends a request and returns the body and status code, whatever the
-    /// status.
+    /// status. `timeout` replaces the endpoints' own; zero waits without
+    /// limit.
     func send(
         _ path: String,
         method: String,
         body: Data? = nil,
         contentType: String? = nil,
         accept: String? = nil,
-        session: SessionContext? = nil
+        session: SessionContext? = nil,
+        timeout: TimeInterval? = nil
     ) async throws -> (Data, Int) {
-        var urlRequest = URLRequest(url: baseURL.appendingPathComponent(path), timeoutInterval: timeout)
+        var urlRequest = URLRequest(url: baseURL.appendingPathComponent(path), timeoutInterval: timeout ?? self.timeout)
         urlRequest.httpMethod = method
         urlRequest.httpBody = body
         if let contentType {
