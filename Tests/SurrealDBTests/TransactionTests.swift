@@ -32,8 +32,8 @@ func integration_transactionsThrowTheFailureAndReturnTheirStatements() async thr
         defer { Task { await client.close() } }
 
         let results = try await client.transaction { tx in
-            tx.append("CREATE a:1")
-            tx.append("RETURN 2")
+            tx.append("CREATE a:1 -- the first")
+            tx.append("RETURN 2;")
         }
         #expect(results.map(\.status) == [.ok, .ok], "\(endpoint)")
         #expect(results.last?.result == .int(2), "\(endpoint)")

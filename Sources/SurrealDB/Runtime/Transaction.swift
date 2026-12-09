@@ -55,15 +55,10 @@ public final class SurrealTransaction: @unchecked Sendable {
     }
 
     func build() -> (sql: String, bindings: [String: SurrealValue]) {
-        var sql = "BEGIN;\n"
-        for statement in statements {
-            let trimmed = statement.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty { continue }
-            sql += trimmed.hasSuffix(";") ? trimmed : trimmed + ";"
-            sql += "\n"
-        }
-        sql += "COMMIT;"
-        return (sql, bindings)
+        // Each `;` on a line of its own, so that a statement ending in a line
+        // comment can't swallow it. An empty statement adds no result.
+        let body = statements.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return ("BEGIN;\n" + body.joined(separator: "\n;\n") + "\n;\nCOMMIT;", bindings)
     }
 
     /// Throws `SurrealError.invalidQuery` for statements that would break
