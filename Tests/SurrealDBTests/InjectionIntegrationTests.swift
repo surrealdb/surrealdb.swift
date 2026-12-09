@@ -92,3 +92,39 @@ func integration_fieldPathsAndNestedTypedValues() async throws {
         #expect(byDates.compactMap(\.key) == ["a"], "\(wire)")
     }
 }
+
+@Test
+func integration_rangesAndNestedValuesKeepTheirPrecision() async throws {
+    guard IntegrationEnv.enabled else { return }
+
+    // 600 µs past the epoch: as text with milliseconds, it names another instant.
+    let at = Date(timeIntervalSince1970: 0.000_600)
+    let client = try await integrationClient(wsEndpoint())
+    defer { Task { await client.close() } }
+    _ = try await client.queryRaw(
+        "CREATE nick:a SET at = [$at]; CREATE nick:b SET at = [d'1970-01-01T00:00:00.001Z']; CREATE nick:[$at]; CREATE nick:[d'1970-01-01T00:00:00.001Z'];",
+        bindings: ["at": .datetime(at)]
+    )
+
+    let byDates = try await client.select(Nick.self, where: SurrealField<Nick, SurrealValue>("at") == .array([.datetime(at)]))
+    #expect(byDates.compactMap(\.key) == ["a"])
+    let range = SurrealRecordRange(table: "nick", begin: .included(.array([.datetime(at)])), end: .included(.array([.datetime(at)])))
+    #expect(try await client.select(range: range, as: Nick.self).count == 1)
+}
+
+@Test
+func integration_rangesOnAKeywordTableOverEveryCodec() async throws {
+    guard IntegrationEnv.enabled else { return }
+
+    for wire in [SurrealWireProtocol.cbor, .json] {
+        let client = try SurrealClient(endpoint: httpEndpoint(), wireProtocol: wire)
+        try await client.connect()
+        defer { Task { await client.close() } }
+        try await authenticateIfNeeded(client)
+        try await client.use(namespace: IntegrationEnv.namespace, database: "t_" + UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: ""))
+        _ = try await client.queryRaw("CREATE `select`:1; CREATE `select`:7;")
+
+        let range = SurrealRecordRange(table: "select", begin: .included(.int(1)), end: .excluded(.int(5)))
+        #expect(try await client.select(range: range, as: Nick.self).count == 1, "\(wire)")
+    }
+}

@@ -109,14 +109,41 @@ func injection_typedPredicateValuesAreCast() {
 }
 
 @Test
-func injection_noneAndBytesAreWrittenInline() {
-    // JSON would send NONE as NULL and bytes as base64 text.
+func injection_predicateValuesAreAlwaysBound() {
     let missing = SurrealField<PlainModel, String?>("nickname") == nil
-    #expect(missing.raw == "`nickname` = NONE")
-    #expect(missing.bindings.isEmpty)
-    let bytes = SurrealField<PlainModel, SurrealValue>("blob") == .bytes(Data([0xff]))
-    #expect(bytes.raw == #"`blob` = encoding::base64::decode("/w==")"#)
-    #expect(bytes.bindings.isEmpty)
+    #expect(missing.raw.hasPrefix("`nickname` = $_pv"))
+    #expect(Array(missing.bindings.values) == [.none])
+    let nested = SurrealField<PlainModel, SurrealValue>("schedule") == .array([.datetime(Date(timeIntervalSince1970: 0)), .string("x")])
+    #expect(nested.raw.hasPrefix("`schedule` = $_pv"))
+    #expect(nested.bindings.count == 1)
+}
+
+@Test
+func injection_theJSONWireWritesWhatJSONCantCarryInline() throws {
+    let range = SurrealRecordID(table: "select", id: .range(SurrealRange(begin: .included(.int(1)), end: .unbounded)))
+    let variables: [String: SurrealValue] = [
+        "n": .none,
+        "b": .bytes(Data([0xff])),
+        "d": .array([.datetime(Date(timeIntervalSince1970: 0))]),
+        "r": .recordID(range),
+        "s": .string("x"),
+    ]
+    let request = RPCRequest(id: "1", method: "query", params: [.string("RETURN [$n, $b, $d, $r, $s, '$n'];"), .object(variables)], session: nil, txn: nil)
+    let json = try JSONSerialization.jsonObject(with: JSONRPCCodec.encode(request)) as? [String: Any]
+    let sql = (json?["params"] as? [Any])?.first as? String
+    #expect(sql == #"RETURN [NONE, encoding::base64::decode("/w=="), [d"1970-01-01T00:00:00.000Z"], `select`:1.., $s, '$n'];"#)
+}
+
+@Test
+func injection_literalsReadBackAsTheirValue() {
+    #expect(SurrealRecordID(table: "select", id: .int(1)).rawValue == "`select`:1")
+    #expect(SurrealRecordID(table: "t", id: .string("NaN")).rawValue == "t:`NaN`")
+    #expect(SurrealRecordID(table: "Infinity", id: .string("none")).rawValue == "`Infinity`:`none`")
+    #expect(SurrealValue.range(SurrealRange(begin: .excluded(.int(1)), end: .included(.int(5)))).sqlLiteral == "(1>..=5)")
+    #expect(SurrealValue.range(SurrealRange(begin: .unbounded, end: .unbounded)).sqlLiteral == "(..)")
+    #expect(SurrealValue.geometry(.point([1.5, 2])).sqlLiteral == #"{ "type": "Point", "coordinates": [1.5, 2.0] }"#)
+    #expect(SurrealValue.geometry(.collection([.line([[0, 1], [2, 3]])])).sqlLiteral
+        == #"{ "type": "GeometryCollection", "geometries": [{ "type": "LineString", "coordinates": [[0.0, 1.0], [2.0, 3.0]] }] }"#)
 }
 
 @Test
@@ -138,17 +165,6 @@ func injection_renamingSkipsStringsAndComments() {
     #expect(SurrealQL.renameParameter("value", to: "v9", in: sql)
         == "b = $v9 AND note = '$value' AND q = \"$value\" AND `$value` = 1 -- $value\nAND c = $value2 AND d = $v9 /* $value */")
     #expect(SurrealQL.renameParameter("x", to: "y", in: #"s = 'it\'s $x' AND $x"#) == #"s = 'it\'s $x' AND $y"#)
-}
-
-@Test
-func injection_typedValuesInsideContainersAreInlined() {
-    let date = Date(timeIntervalSince1970: 0)
-    let nested = SurrealField<PlainModel, SurrealValue>("schedule") == .array([.datetime(date), .string("x")])
-    #expect(nested.bindings.isEmpty)
-    #expect(nested.raw == "`schedule` = [d\"1970-01-01T00:00:00.000Z\", \"x\"]")
-    // Plain containers are still bound.
-    let plain = SurrealField<PlainModel, SurrealValue>("tags") == .array([.string("a")])
-    #expect(plain.bindings.count == 1)
 }
 
 @Test

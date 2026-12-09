@@ -13,11 +13,9 @@ extension SurrealClientCore {
     private static func target(_ name: String, for value: SurrealValue) -> String {
         switch value {
         case .recordID(let id):
-            // A range can't be bound portably: JSON sends a record id as
-            // text and type::record drops the range. Its literal is built
-            // from escaped parts, so write it inline.
+            // type::record drops a range; the JSON wire writes one inline.
             if case .range = id.id {
-                return value.sqlLiteral
+                return "$\(name)"
             }
             return "type::record($\(name))"
         case .table:

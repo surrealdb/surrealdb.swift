@@ -51,8 +51,21 @@ public enum SurrealQL {
     /// ids) where readability matters; generated statements use
     /// ``escapeIdent(_:)``.
     static func displayIdent(_ name: String) -> String {
-        isPlainIdent(name) ? name : escapeIdent(name)
+        isPlainIdent(name) && !reservedWords.contains(name.lowercased()) && name != "NaN" && name != "Infinity"
+            ? name
+            : escapeIdent(name)
     }
+
+    /// Words the server reads as keywords where it expects an identifier
+    /// (`surrealdb/core/src/syn/lexer/keywords.rs`). `NaN` and `Infinity`,
+    /// in that case, read as numbers.
+    private static let reservedWords: Set<String> = [
+        "alter", "begin", "break", "cancel", "commit", "continue", "create", "define", "delete",
+        "for", "if", "info", "insert", "kill", "live", "option", "rebuild", "return", "relate",
+        "remove", "select", "let", "show", "sleep", "throw", "update", "upsert", "use", "diff",
+        "rand", "none", "null", "after", "before", "value", "by", "all", "true", "false", "where",
+        "table", "tb", "sequence", "function", "explain",
+    ]
 
     /// `[A-Za-z_][A-Za-z0-9_]*`.
     static func isPlainIdent(_ name: String) -> Bool {
@@ -86,9 +99,9 @@ public enum SurrealQL {
     /// durations, record ids, and 4.0's dates, times, timestamps, intervals,
     /// bigdecimals and regexes). Over CBOR the value arrives with its type
     /// and the cast changes nothing, except over plain `cbor` for the 4.0
-    /// kinds, which it carries as a datetime, a decimal or text. NONE and
-    /// bytes can't be bound portably (JSON sends NULL and base64 text), so
-    /// write those inline with `sqlLiteral`.
+    /// kinds, which it carries as a datetime, a decimal or text. A value JSON
+    /// can't carry at all, such as NONE or bytes, the client's JSON wire
+    /// writes into the query as a literal.
     public static func typedParameter(_ name: String, for value: SurrealValue) -> String {
         switch value {
         case .datetime: return "<datetime>$\(name)"
@@ -105,6 +118,12 @@ public enum SurrealQL {
     /// leaving longer names that start with `name`, and anything inside
     /// strings, quoted identifiers and comments, alone.
     public static func renameParameter(_ name: String, to newName: String, in sql: String) -> String {
+        replaceParameter(name, with: "$" + newName, in: sql)
+    }
+
+    /// Replaces the parameter `$name` with `replacement` in SurrealQL text,
+    /// with the same care as ``renameParameter(_:to:in:)``.
+    package static func replaceParameter(_ name: String, with replacement: String, in sql: String) -> String {
         let chars = Array(sql)
         let target = Array(name)
         var out = ""
@@ -160,7 +179,7 @@ public enum SurrealQL {
                 let end = start + target.count
                 if end <= chars.count, Array(chars[start..<end]) == target,
                    end == chars.count || !isIdentChar(chars[end]) {
-                    out.append("$" + newName)
+                    out.append(replacement)
                     i = end
                 } else {
                     out.append(c)

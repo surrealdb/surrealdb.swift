@@ -77,10 +77,14 @@ public struct SurrealRecordID: Sendable, Hashable, Codable {
     /// A range key as SurrealQL writes it after `table:`, such as `1..=4`
     /// or `` `a`>.. ``. String bounds are identifiers here, not strings.
     static func rangeKeyText(_ range: SurrealRange) -> String {
-        func key(_ value: SurrealValue) -> String {
+        rangeText(range) { value in
             if case .string(let text) = value { return SurrealQL.escapeIdent(text) }
             return value.sqlLiteral
         }
+    }
+
+    /// `begin..end`, with each bound written by `key`.
+    static func rangeText(_ range: SurrealRange, _ key: (SurrealValue) -> String) -> String {
         var text = ""
         switch range.begin {
         case .included(let value): text += key(value)
@@ -183,6 +187,28 @@ public enum SurrealGeometry: Sendable, Hashable, Codable {
     case multiLine([[[Double]]])
     case multiPolygon([[[[Double]]]])
     case collection([SurrealGeometry])
+
+    /// The geometry as a GeoJSON object literal, which SurrealQL reads as a
+    /// geometry.
+    var geoJSONLiteral: String {
+        func list<T>(_ items: [T], _ item: (T) -> String) -> String {
+            "[" + items.map(item).joined(separator: ", ") + "]"
+        }
+        func position(_ coordinates: [Double]) -> String { list(coordinates) { "\($0)" } }
+        let type: String
+        let coordinates: String
+        switch self {
+        case .point(let value): (type, coordinates) = ("Point", position(value))
+        case .line(let value): (type, coordinates) = ("LineString", list(value, position))
+        case .polygon(let value): (type, coordinates) = ("Polygon", list(value) { list($0, position) })
+        case .multiPoint(let value): (type, coordinates) = ("MultiPoint", list(value, position))
+        case .multiLine(let value): (type, coordinates) = ("MultiLineString", list(value) { list($0, position) })
+        case .multiPolygon(let value): (type, coordinates) = ("MultiPolygon", list(value) { list($0) { list($0, position) } })
+        case .collection(let value):
+            return "{ \"type\": \"GeometryCollection\", \"geometries\": \(list(value, \.geoJSONLiteral)) }"
+        }
+        return "{ \"type\": \"\(type)\", \"coordinates\": \(coordinates) }"
+    }
 }
 
 public indirect enum SurrealValue: Sendable, Hashable, Codable {
@@ -443,12 +469,13 @@ public indirect enum SurrealValue: Sendable, Hashable, Codable {
             return "type::table(\(SurrealQL.quote(value)))"
         case .recordID(let value):
             return value.rawValue
-        case .range:
-            return "<range>"
+        case .range(let range):
+            // Parenthesised, so that an operator next to it can't take a bound.
+            return "(" + SurrealRecordID.rangeText(range, \.sqlLiteral) + ")"
         case .set(let value):
             return "[" + value.map(\.sqlLiteral).joined(separator: ", ") + "]"
-        case .geometry:
-            return "<geometry>"
+        case .geometry(let value):
+            return value.geoJSONLiteral
         case .file(let value):
             // File literals take no escapes, so build it from strings.
             return "type::file(\(SurrealQL.quote(value.bucket)), \(SurrealQL.quote(value.key)))"
