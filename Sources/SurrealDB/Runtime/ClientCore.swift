@@ -29,6 +29,8 @@ actor SurrealClientCore {
     /// it was cut short.
     private var closeCount = 0
     private let checkServerVersion: Bool
+    /// Bounds how long a call waits for `connect()` to set the connection up.
+    private let requestTimeout: TimeInterval
     let status: ConnectionStatusBroadcaster
 
     init(
@@ -36,6 +38,7 @@ actor SurrealClientCore {
         sessionContext: SessionContext = .init(),
         http: HTTPEndpoints? = nil,
         checkServerVersion: Bool = false,
+        requestTimeout: TimeInterval = 0,
         status: ConnectionStatusBroadcaster = ConnectionStatusBroadcaster()
     ) {
         self.status = status
@@ -44,6 +47,7 @@ actor SurrealClientCore {
         self.rootSession = sessionContext
         self.http = http
         self.checkServerVersion = checkServerVersion
+        self.requestTimeout = requestTimeout
     }
 
     /// Whether the server keeps per-session state (namespace, variables) for
@@ -75,7 +79,7 @@ actor SurrealClientCore {
             // dropped, leaving the new socket without the session.
             reconnects = await liveEngine?.reconnectEvents()
             if checkServerVersion {
-                try ServerVersion.check(try await version())
+                try ServerVersion.check(try await version(gated: false))
             }
             if serverKeepsState {
                 // A SessionContext passed at init only exists locally until
@@ -190,6 +194,8 @@ actor SurrealClientCore {
             )
         }
 
+        // The attach below goes to the engine directly, past rpc()'s gate.
+        try await awaitConnection()
         let sourceContext = try sessionContext(for: source)
         if let source, let refusal = refusedTokens[source] {
             throw SurrealError.serverError(refusal)
@@ -445,10 +451,14 @@ actor SurrealClientCore {
         await engine.cborDialect()
     }
 
-    func version() async throws -> String {
+    /// `gated: false` skips the wait for the connection, for use from
+    /// `connect()` itself.
+    func version(gated: Bool = true) async throws -> String {
         // Sent without the stored token: over HTTP a stale one would get the
         // request refused before connect() lets the caller re-authenticate.
-        let response = try await rpc("version", session: nil, anonymous: true)
+        let response = gated
+            ? try await rpc("version", session: nil, anonymous: true)
+            : try await performRPC("version", session: nil, anonymous: true)
         switch response {
         case .string(let raw):
             return ServerVersion.strip(raw)
@@ -768,6 +778,7 @@ actor SurrealClientCore {
     }
 
     func rpc(_ method: String, params: [SurrealValue]? = nil, session: SessionID?, txn: UUID? = nil, anonymous: Bool = false) async throws -> SurrealValue {
+        try await awaitConnection()
         // Another replay may have begun by the time one has been waited for.
         var waited: Task<Void, Never>?
         while let replay = activeReplay, replay != waited {
@@ -781,6 +792,18 @@ actor SurrealClientCore {
         }
 
         return try await performRPC(method, params: params, session: session, txn: txn, anonymous: anonymous)
+    }
+
+    /// Holds a call while `connect()` sets the connection up, so that it
+    /// doesn't reach the server before the session does. It goes on once the
+    /// client is connected, or disconnected, when it fails as any call made
+    /// then does. `requestTimeout` and cancellation bound the wait.
+    func awaitConnection() async throws {
+        guard status.current == .connecting else { return }
+        let status = self.status
+        try await withTimeout(seconds: requestTimeout) {
+            for await current in status.updates() where current != .connecting { return }
+        }
     }
 
     /// Ungated variant of `rpc`. The reconnect-replay path must use this

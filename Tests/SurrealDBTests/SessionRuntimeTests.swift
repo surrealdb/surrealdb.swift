@@ -407,6 +407,45 @@ func core_reconnectReplayReattachesForkedSessions() async throws {
 }
 
 @Test
+func core_callsWaitForConnectToApplyTheSession() async throws {
+    let engine = MockSessionEngine()
+    let core = SurrealClientCore(engine: engine, sessionContext: SessionContext(namespace: "ns", database: "db"))
+    await engine.holdResponses(for: "use")
+    let connecting = Task { try await core.connect() }
+    try await waitUntil { await engine.count(of: "use") == 1 }
+
+    // Sent now, the query would run in no namespace at all.
+    let query = Task { try await core.queryRaw("RETURN 1;", bindings: [:], session: nil) }
+    let session = Task { try await core.createSession(cloneFrom: nil) }
+    try? await Task.sleep(nanoseconds: 200_000_000)
+    #expect(await engine.count(of: "query") == 0)
+    #expect(await engine.count(of: "attach") == 0)
+
+    await engine.releaseResponses(for: "use")
+    try await connecting.value
+    #expect(try await withTimeout { try await query.value }.count == 1)
+    _ = try await withTimeout { try await session.value }
+    #expect(await engine.methods().first == "use")
+}
+
+@Test
+func core_aCallWaitingForConnectEndsWithTheRequestTimeout() async throws {
+    let engine = MockSessionEngine()
+    let core = SurrealClientCore(engine: engine, sessionContext: SessionContext(namespace: "ns", database: "db"), requestTimeout: 0.2)
+    await engine.holdResponses(for: "use")
+    let connecting = Task { try await core.connect() }
+    try await waitUntil { await engine.count(of: "use") == 1 }
+
+    do {
+        _ = try await core.queryRaw("RETURN 1;", bindings: [:], session: nil)
+        Issue.record("Expected the call to time out")
+    } catch SurrealError.timeout {}
+    #expect(await engine.count(of: "query") == 0)
+    await engine.releaseResponses(for: "use")
+    try await connecting.value
+}
+
+@Test
 func core_reconnectDuringConnectSetupIsReplayed() async throws {
     let engine = MockSessionEngine()
     let core = SurrealClientCore(engine: engine, sessionContext: SessionContext(namespace: "ns", database: "db"))

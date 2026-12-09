@@ -171,6 +171,7 @@ extension SurrealClientCore {
         }
         // These go straight to URLSession, so check the client is connected
         // as the RPC engines do.
+        try await awaitConnection()
         guard isConnected else {
             throw SurrealError.notConnected
         }
@@ -183,6 +184,7 @@ extension SurrealClientCore {
         }
         // These go straight to URLSession, so check the client is connected
         // as the RPC engines do.
+        try await awaitConnection()
         guard isConnected else {
             throw SurrealError.notConnected
         }

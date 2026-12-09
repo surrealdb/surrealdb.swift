@@ -65,6 +65,7 @@ public actor SurrealClient: SurrealLiveQueryable, SurrealSessionScoped {
             sessionContext: session,
             http: HTTPEndpoints(rpcURL: rpcURL, timeout: options.requestTimeout),
             checkServerVersion: options.checkServerVersion,
+            requestTimeout: options.requestTimeout,
             status: status
         )
         self.status = status
