@@ -162,6 +162,7 @@ final class ParityTests: XCTestCase {
         event: done
         data: {"sessionId":"session:1","traceId":"trace:1"}
 
+
         """
         let http = MockHTTPClient()
         http.enqueue(.text(sse))

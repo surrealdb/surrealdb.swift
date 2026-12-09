@@ -65,6 +65,42 @@ import Testing
         #expect(deltas == ["", "Hel", "lo", ""])
     }
 
+    private func chunks(of body: String) async throws -> [ChatChunk] {
+        let http = MockHTTPClient()
+        http.enqueue(.text(body))
+        var out: [ChatChunk] = []
+        for try await chunk in try await client(http).chatStream("hi") {
+            out.append(chunk)
+        }
+        return out
+    }
+
+    static let bodiesWithFramesAfterDone: [String] = [
+        "data: {\"delta\":\"a\"}\n\nevent: done\ndata: {}\n\ndata: {\"delta\":\"zzz\"}\n\n",
+        "data: {\"delta\":\"a\"}\n\ndata: {\"done\":true}\n\ndata: {\"delta\":\"zzz\"}\n\n",
+        "data: {\"delta\":\"a\"}\n\ndata: [DONE]\n\ndata: {\"delta\":\"zzz\"}\n\n"
+    ]
+
+    @Test(arguments: bodiesWithFramesAfterDone)
+    func chatStreamEndsAtTheDoneFrame(body: String) async throws {
+        let chunks = try await chunks(of: body)
+        #expect(chunks.map(\.delta) == ["a", ""])
+        #expect(chunks.map(\.done) == [false, true])
+    }
+
+    static let bodiesEndingInAnIncompleteFrame: [String] = [
+        "data: {\"delta\":\"a\"}\n\ndata: {\"delta\":\"b",
+        "data: {\"delta\":\"a\"}\n\ndata: {\"delta\":\"b\"}",
+        "data: {\"delta\":\"a\"}\n\ndata: {\"delta\":\"b\"}\n",
+        "data: {\"delta\":\"a\"}\r\n\r\nevent: done\r\ndata: {}\r\n"
+    ]
+
+    @Test(arguments: bodiesEndingInAnIncompleteFrame)
+    func chatStreamDropsAFrameTheBodyEndsInside(body: String) async throws {
+        let chunks = try await chunks(of: body)
+        #expect(chunks.map(\.delta) == ["a"])
+    }
+
     static let errorFrames: [(frame: String, detail: String)] = [
         ("event: error\ndata: {\"error\":\"provider timed out\"}", "provider timed out"),
         ("data: {\"error\":\"quota exhausted\"}", "quota exhausted"),

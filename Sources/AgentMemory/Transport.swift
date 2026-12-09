@@ -16,7 +16,10 @@ public protocol HTTPClient: Sendable {
 public extension HTTPClient {
     func lines(for request: URLRequest) async throws -> (AsyncThrowingStream<String, any Error>, URLResponse) {
         let (data, response) = try await data(for: request)
-        let pieces = String(decoding: data, as: UTF8.self).components(separatedBy: "\n")
+        var pieces = String(decoding: data, as: UTF8.self).components(separatedBy: "\n")
+        // What follows the last "\n" is a line only when it holds text; a body
+        // ending in "\n" has no blank line after its last line.
+        if pieces.last == "" { pieces.removeLast() }
         let stream = AsyncThrowingStream<String, any Error> { continuation in
             for piece in pieces { continuation.yield(piece) }
             continuation.finish()
@@ -283,7 +286,9 @@ public actor AgentMemoryTransport {
     // MARK: - Server-Sent Events (streamed chat)
 
     /// POSTs a JSON body and parses the `text/event-stream` response into a
-    /// stream of `ChatChunk` frames. Streamed responses are not retried.
+    /// stream of `ChatChunk` frames. Streamed responses are not retried. The
+    /// stream ends after the frame marked done; a frame the body ends before
+    /// completing (no blank line after it) is dropped.
     public func streamSSE(
         path: String,
         jsonBody: Data,
@@ -327,10 +332,8 @@ public actor AgentMemoryTransport {
                     for try await line in lineStream {
                         if let chunk = try parser.consume(line) {
                             continuation.yield(chunk)
+                            if chunk.done { break }
                         }
-                    }
-                    if let chunk = try parser.flush() {
-                        continuation.yield(chunk)
                     }
                     continuation.finish()
                 } catch {

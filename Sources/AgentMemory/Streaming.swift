@@ -79,15 +79,6 @@ struct SSEParser {
         return nil
     }
 
-    /// Dispatches any buffered frame at end of stream.
-    mutating func flush() throws -> ChatChunk? {
-        guard !dataLines.isEmpty else { return nil }
-        let chunk = try Self.frame(event: event, payload: dataLines.joined(separator: "\n"))
-        event = nil
-        dataLines = []
-        return chunk
-    }
-
     private static func frame(event: String?, payload: String) throws -> ChatChunk {
         if payload == "[DONE]" {
             return ChatChunk(done: true)
