@@ -25,7 +25,7 @@ public struct DocumentsNamespace: Sendable {
         onBehalfOf: String? = nil
     ) async throws -> UploadResponse {
         let (data, filename, mime) = try file.read()
-        let metadata = UploadMetadata(title: title, source: source, mimeType: mime, scopes: scopeMetadata(scope))
+        let metadata = UploadMetadata(title: title, source: source, scopes: scopeMetadata(scope))
         var form = MultipartForm()
         try appendMetadata(metadata, to: &form)
         form.appendFile("file", filename: filename, mimeType: mime, data: data)
@@ -50,7 +50,7 @@ public struct DocumentsNamespace: Sendable {
         onBehalfOf: String? = nil
     ) async throws -> UploadResponse {
         let (data, filename, mime) = try file.read()
-        let metadata = UploadMetadata(title: title, source: source, mimeType: mime, scopes: scopeMetadata(scope))
+        let metadata = UploadMetadata(title: title, source: source, scopes: scopeMetadata(scope))
         var form = MultipartForm()
         try appendMetadata(metadata, to: &form)
         form.appendFile("file", filename: filename, mimeType: mime, data: data)

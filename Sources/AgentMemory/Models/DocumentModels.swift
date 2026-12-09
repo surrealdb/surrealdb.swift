@@ -43,6 +43,8 @@ public struct UploadResponse: Sendable, Codable, Equatable {
 public struct UploadMetadata: Sendable, Codable, Equatable {
     public let title: String?
     public let source: String?
+    /// The document's media type. Uploads leave it unset: the `Content-Type`
+    /// of the file part declares it.
     public let mimeType: String?
     /// Scope selector in disjunctive normal form (an OR of AND-clauses).
     public let scopes: [[String]]?
@@ -50,11 +52,6 @@ public struct UploadMetadata: Sendable, Codable, Equatable {
     public init(title: String? = nil, source: String? = nil, mimeType: String? = nil, scopes: [[String]]? = nil) {
         self.title = title; self.source = source; self.mimeType = mimeType
         self.scopes = scopes
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case title, source, scopes
-        case mimeType = "mime_type"
     }
 
     var isEmpty: Bool {

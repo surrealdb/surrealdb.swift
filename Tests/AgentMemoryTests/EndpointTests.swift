@@ -88,7 +88,8 @@ final class EndpointTests: XCTestCase {
         XCTAssertTrue(raw.contains("name=\"metadata\""))
         XCTAssertTrue(raw.contains("name=\"file\""))
         XCTAssertTrue(raw.contains("\"title\":\"Returns Policy\""))
-        XCTAssertTrue(raw.contains("\"mime_type\":\"application/pdf\""))
+        XCTAssertFalse(raw.contains("\"mime_type\""))
+        XCTAssertTrue(raw.contains("filename=\"returns.pdf\"\r\nContent-Type: application/pdf\r\n"))
     }
 
     func testKeywordsSearch() async throws {

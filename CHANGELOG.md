@@ -89,6 +89,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Agent Memory: `documents.list(mimeType:)` and the `pageSize` of `documents.list` and `documents.chunks(_:)` had no effect, because they were sent as `mime_type` and `page_size`. They are now sent as `mimeType` and `pageSize`, the names the API reads.
 - Agent Memory: the filename of `documents.upload` and `documents.replace` was sent unescaped, so a `"` in it cut the name short and a CR or LF in it could add headers to the file part. It is now escaped as `FormData` escapes it: `"` as `%22`, CR as `%0D` and LF as `%0A`.
 - Agent Memory: the `retryAfter` of a rate-limit error was nil when the header was spelt other than `Retry-After` or `retry-after`, such as `RETRY-AFTER`. Header names are not case-sensitive, and it is now read whatever its case.
+- Agent Memory: the metadata part of an upload held the file's MIME type as `mime_type`, a field the API does not define. The metadata part now leaves it out, as the file part's `Content-Type` declares the media type, and `UploadMetadata` encodes its `mimeType` under that name.
 
 ## [1.0.0]
 ### Changed

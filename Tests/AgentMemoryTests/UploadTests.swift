@@ -26,6 +26,21 @@ import Testing
         #expect(!body.contains("\r\nX: "))
     }
 
+    @Test func theFilePartCarriesTheMediaType() async throws {
+        let body = try await uploadBody(filename: "returns.pdf", mimeType: "application/pdf")
+        #expect(body.contains("filename=\"returns.pdf\"\r\nContent-Type: application/pdf\r\n"))
+        #expect(body.contains("Content-Type: application/json\r\n\r\n{\"title\":\"T\"}\r\n"))
+        #expect(!body.lowercased().contains("mime"))
+    }
+
+    @Test func uploadMetadataEncodesItsFieldsUnderTheAPIsNames() throws {
+        let metadata = UploadMetadata(title: "T", source: "s", mimeType: "text/plain", scopes: [["org/acme"]])
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let json = String(decoding: try encoder.encode(metadata), as: UTF8.self)
+        #expect(json == "{\"mimeType\":\"text/plain\",\"scopes\":[[\"org/acme\"]],\"source\":\"s\",\"title\":\"T\"}")
+    }
+
     @Test func escapingLeavesOtherCharactersAsTheyAre() {
         #expect(MultipartForm.escapeQuoted("résumé 50% (final).pdf") == "résumé 50% (final).pdf")
         #expect(MultipartForm.escapeQuoted("a\r\nb\nc\rd\"") == "a%0D%0Ab%0Ac%0Dd%22")
