@@ -549,8 +549,38 @@ actor SurrealClientCore {
     ) async throws -> [RPCQueryResult] {
         let tx = SurrealTransaction()
         try build(tx)
+        try tx.checkStatements()
         let (sql, bindings) = tx.build()
-        return try await queryRaw(sql, bindings: bindings, session: session)
+        let results = try await queryRaw(sql, bindings: bindings, session: session)
+        if let cause = Self.rootCause(of: results) {
+            throw cause
+        }
+        // The server reports a result for the BEGIN and the COMMIT too.
+        guard results.count >= 2 else {
+            throw SurrealError.invalidResponse("Expected results for BEGIN and COMMIT, got \(results.count) results.")
+        }
+        return Array(results.dropFirst().dropLast())
+    }
+
+    /// The error that made a query fail. Inside a transaction the server
+    /// reports every other statement failed too, as not executed or
+    /// cancelled, and a conflict arrives on the COMMIT, so the first error
+    /// isn't necessarily the cause. Without such errors, the first one.
+    static func rootCause(of results: [RPCQueryResult]) -> SurrealError? {
+        let failed = results.filter { $0.status == .err }
+        guard let first = failed.first else { return nil }
+        let cause = failed.first { !isConsequence($0) } ?? first
+        return .serverError(RPCErrorObject(code: nil, kind: cause.kind, message: cause.errorMessage, details: cause.details, cause: nil))
+    }
+
+    private static func isConsequence(_ row: RPCQueryResult) -> Bool {
+        switch ServerErrorKind.parse(kind: row.kind, details: row.details) {
+        case .query(.notExecuted?), .query(.cancelled?):
+            return true
+        default:
+            // Servers without structured errors only send the message.
+            return row.details == nil && row.errorMessage.hasPrefix("The query was not executed due to a ")
+        }
     }
 
     func query<T: Decodable & Sendable>(_ query: SurrealQuery<T>, session: SessionID?, txn: UUID? = nil) async throws -> [T] {

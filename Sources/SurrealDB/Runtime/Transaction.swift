@@ -5,6 +5,12 @@ import Foundation
 /// `BEGIN; ... COMMIT;`. If any statement fails, SurrealDB cancels the
 /// transaction server-side.
 ///
+/// The statements can't hold a `BEGIN`, `COMMIT` or `CANCEL` of their own,
+/// nor a `RETURN` with another statement after it: inside a transaction a
+/// `RETURN` ends it and still commits, skipping the statements after it.
+/// The client refuses those before sending anything. A `RETURN` nested in
+/// a block ends the transaction too, but can't be found without parsing.
+///
 /// Construct a transaction via the client's `transaction { tx in ... }`
 /// closure rather than instantiating this type directly.
 public final class SurrealTransaction: @unchecked Sendable {
@@ -58,6 +64,90 @@ public final class SurrealTransaction: @unchecked Sendable {
         }
         sql += "COMMIT;"
         return (sql, bindings)
+    }
+
+    /// Throws `SurrealError.invalidQuery` for statements that would break
+    /// the transaction: see the type's documentation.
+    func checkStatements() throws {
+        var returned: Int?
+        for (index, statement) in statements.enumerated() {
+            for keyword in Self.statementKeywords(statement) {
+                if keyword == "BEGIN" || keyword == "COMMIT" || keyword == "CANCEL" {
+                    throw SurrealError.invalidQuery(
+                        "statement \(index) holds a \(keyword); transaction { } wraps the statements in BEGIN and COMMIT itself."
+                    )
+                }
+                if let returned {
+                    throw SurrealError.invalidQuery(
+                        "statement \(returned) holds a RETURN with more statements after it, which would end the transaction early and commit it without them. Use SELECT or a bare expression, or move the RETURN to the end."
+                    )
+                }
+                if keyword == "RETURN" {
+                    returned = index
+                }
+            }
+        }
+    }
+
+    /// The first keyword of each top-level statement in `sql`, upper-cased,
+    /// or "" for a statement that doesn't start with a word. Strings, quoted
+    /// identifiers, comments and anything inside brackets are skipped. Not a
+    /// parser: only enough to tell which statements `sql` holds.
+    static func statementKeywords(_ sql: String) -> [String] {
+        let chars = Array(sql)
+        var keywords: [String] = []
+        var current: String?
+        var depth = 0
+        var i = 0
+        func isWordStart(_ c: Character) -> Bool { c == "_" || (c.isASCII && c.isLetter) }
+        func isWordPart(_ c: Character) -> Bool { isWordStart(c) || (c.isASCII && c.isNumber) }
+        func skipQuoted(_ close: Character) {
+            i += 1
+            while i < chars.count {
+                if chars[i] == "\\" {
+                    i += 2
+                } else {
+                    i += 1
+                    if chars[i - 1] == close { return }
+                }
+            }
+        }
+        while i < chars.count {
+            let c = chars[i]
+            let next: Character? = i + 1 < chars.count ? chars[i + 1] : nil
+            if c.isWhitespace {
+                i += 1
+            } else if c == "#" || (c == "-" && next == "-") || (c == "/" && next == "/") {
+                while i < chars.count, !chars[i].isNewline { i += 1 }
+            } else if c == "/" && next == "*" {
+                i += 2
+                while i < chars.count, !(chars[i] == "*" && i + 1 < chars.count && chars[i + 1] == "/") { i += 1 }
+                i = min(i + 2, chars.count)
+            } else if c == "'" || c == "\"" || c == "`" || c == "⟨" {
+                current = current ?? ""
+                skipQuoted(c == "⟨" ? "⟩" : c)
+            } else if c == ";" && depth == 0 {
+                if let current { keywords.append(current) }
+                current = nil
+                i += 1
+            } else if c == "{" || c == "(" || c == "[" {
+                current = current ?? ""
+                depth += 1
+                i += 1
+            } else if c == "}" || c == ")" || c == "]" {
+                depth = max(0, depth - 1)
+                i += 1
+            } else if current == nil && isWordStart(c) {
+                let start = i
+                while i < chars.count, isWordPart(chars[i]) { i += 1 }
+                current = String(chars[start..<i]).uppercased()
+            } else {
+                current = current ?? ""
+                i += 1
+            }
+        }
+        if let current { keywords.append(current) }
+        return keywords
     }
 
     private func nextUniqueKey(preferred: String) -> String {

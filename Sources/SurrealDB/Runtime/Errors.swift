@@ -38,6 +38,9 @@ public enum SurrealError: Error, Sendable {
     /// every statement not listed here was applied. `index` counts the
     /// failures, not the statements in the dump.
     case importFailed([QueryErrorDetail])
+    /// The client refused to send a query that wouldn't do what was asked,
+    /// such as a `COMMIT` inside `transaction { }`.
+    case invalidQuery(String)
 
     public var message: String {
         switch self {
@@ -77,6 +80,8 @@ public enum SurrealError: Error, Sendable {
         case .importFailed(let errors):
             let first = errors.first.map { ": \($0.message)" } ?? ""
             return "\(errors.count) statement(s) in the import failed\(first)"
+        case .invalidQuery(let reason):
+            return "Invalid query: \(reason)"
         }
     }
 

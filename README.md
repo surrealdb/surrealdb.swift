@@ -694,7 +694,9 @@ for row in results {
 
 ## Transactions
 
-`transaction { tx in … }` bundles multiple statements into a single `BEGIN; … COMMIT;` query call. SurrealDB cancels the transaction server-side if any statement fails.
+`transaction { tx in … }` bundles multiple statements into a single `BEGIN; … COMMIT;` query call and returns one result per statement. If any statement fails, SurrealDB cancels the transaction and the call throws that statement's error as `SurrealError.serverError`, whose `serverErrorKind` says what went wrong.
+
+The statements can't hold a `BEGIN`, `COMMIT` or `CANCEL` of their own, nor a `RETURN` with statements after it, which would end the transaction early and commit it without them. The client refuses those with `SurrealError.invalidQuery` before sending anything.
 
 ```swift
 let results = try await client.transaction { tx in
