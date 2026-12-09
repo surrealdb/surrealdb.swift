@@ -60,6 +60,46 @@ actor RecordedDelays {
         #expect(await delays.values.isEmpty)
     }
 
+    /// Waits until `http` has recorded `count` requests.
+    private func waitForCalls(_ http: MockHTTPClient, _ count: Int) async throws {
+        while http.callCount < count {
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cancellingARequestThrowsCancellationError() async throws {
+        let http = MockHTTPClient()
+        http.enqueue(.hang)
+        let transport = try transport(http)
+        let task = Task {
+            _ = try await transport.request(method: "GET", path: "/api/v1/ctx/traces")
+        }
+        try await waitForCalls(http, 1)
+        task.cancel()
+        let result = await task.result
+        #expect(throws: CancellationError.self) { try result.get() }
+        #expect(http.callCount == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cancellingDuringABackoffEndsTheRetries() async throws {
+        let http = MockHTTPClient()
+        http.enqueue(.json(["message": "down"], status: 503))
+        let transport = try AgentMemoryTransport(
+            endpoint: "https://api.memory.test",
+            apiKey: "k",
+            client: http,
+            sleeper: { _ in try? await Task.sleep(nanoseconds: 60_000_000_000) }
+        )
+        let task = Task {
+            _ = try await transport.request(method: "POST", path: "/api/v1/ctx/facts", jsonBody: Data("{}".utf8), idempotent: true)
+        }
+        try await waitForCalls(http, 1)
+        task.cancel()
+        let result = await task.result
+        #expect(throws: CancellationError.self) { try result.get() }
+        #expect(http.callCount == 1)
+    }
+
     @Test func aConnectionFailureIsRetried() async throws {
         let http = MockHTTPClient()
         http.enqueue(.failure(URLError(.networkConnectionLost)))

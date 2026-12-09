@@ -171,6 +171,7 @@ public actor AgentMemoryTransport {
 
         let requestTimeout = timeoutOverride ?? timeout
         while true {
+            try Task.checkCancellation()
             var req = URLRequest(url: url, timeoutInterval: requestTimeout)
             req.httpMethod = methodUpper
             for (k, v) in allHeaders {
@@ -187,6 +188,10 @@ public actor AgentMemoryTransport {
             do {
                 (data, response) = try await client.data(for: req)
             } catch {
+                // A cancelled task is never retried: the request a retry would resend is the one being abandoned.
+                if Task.isCancelled || error is CancellationError {
+                    throw CancellationError()
+                }
                 // A request that ran out of time is not retried: each retry would wait as long again.
                 if (error as? URLError)?.code == .timedOut {
                     throw AgentMemoryErrorFactory.timedOut(after: requestTimeout)

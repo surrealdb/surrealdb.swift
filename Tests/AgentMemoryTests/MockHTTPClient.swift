@@ -19,6 +19,9 @@ final class MockHTTPClient: HTTPClient, @unchecked Sendable {
         let headers: [String: String]
         /// Thrown by `data(for:)` in place of a response, when set.
         var error: (any Error)?
+        /// Holds `data(for:)` until the calling task is cancelled, then throws
+        /// `URLError(.cancelled)`, as `URLSession` does.
+        var hangs = false
 
         init(status: Int = 200, body: Data = Data(), headers: [String: String] = [:]) {
             self.status = status; self.body = body; self.headers = headers
@@ -27,6 +30,12 @@ final class MockHTTPClient: HTTPClient, @unchecked Sendable {
         static func failure(_ error: any Error) -> Response {
             var response = Response()
             response.error = error
+            return response
+        }
+
+        static var hang: Response {
+            var response = Response()
+            response.hangs = true
             return response
         }
 
@@ -83,6 +92,10 @@ final class MockHTTPClient: HTTPClient, @unchecked Sendable {
         }
         if let error = next.error {
             throw error
+        }
+        if next.hangs {
+            try? await Task.sleep(nanoseconds: 60_000_000_000)
+            throw URLError(.cancelled)
         }
         let http = HTTPURLResponse(
             url: request.url!,
