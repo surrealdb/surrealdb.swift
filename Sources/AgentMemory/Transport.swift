@@ -169,8 +169,9 @@ public actor AgentMemoryTransport {
         var attempt = 0
         let schedule = Retry.backoffSchedule(maxRetries: maxRetries)
 
+        let requestTimeout = timeoutOverride ?? timeout
         while true {
-            var req = URLRequest(url: url, timeoutInterval: timeoutOverride ?? timeout)
+            var req = URLRequest(url: url, timeoutInterval: requestTimeout)
             req.httpMethod = methodUpper
             for (k, v) in allHeaders {
                 req.setValue(v, forHTTPHeaderField: k)
@@ -186,6 +187,10 @@ public actor AgentMemoryTransport {
             do {
                 (data, response) = try await client.data(for: req)
             } catch {
+                // A request that ran out of time is not retried: each retry would wait as long again.
+                if (error as? URLError)?.code == .timedOut {
+                    throw AgentMemoryErrorFactory.timedOut(after: requestTimeout)
+                }
                 if Retry.shouldRetry(method: methodUpper, status: nil, attempt: attempt, maxRetries: maxRetries, idempotent: idempotent) {
                     await sleeper(Retry.delay(schedule, attempt: attempt))
                     attempt += 1

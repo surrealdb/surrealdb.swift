@@ -39,4 +39,33 @@ actor RecordedDelays {
         #expect(http.callCount == 6)
         #expect(await delays.values == [0.25, 0.5, 1.0, 1.0, 1.0])
     }
+
+    @Test func aTimeoutIsReportedAndNotRetried() async throws {
+        let http = MockHTTPClient()
+        for _ in 0..<4 {
+            http.enqueue(.failure(URLError(.timedOut)))
+        }
+        let delays = RecordedDelays()
+        let transport = try transport(http, delays: delays)
+        do {
+            _ = try await transport.request(method: "GET", path: "/api/v1/ctx/traces", timeoutOverride: 2)
+            Issue.record("the request succeeded")
+        } catch let error as AgentMemoryError {
+            #expect(error.kind == .base)
+            #expect(error.status == 0)
+            #expect(error.title == "Request timed out")
+            #expect(error.detail == "Exceeded 2000ms")
+        }
+        #expect(http.callCount == 1)
+        #expect(await delays.values.isEmpty)
+    }
+
+    @Test func aConnectionFailureIsRetried() async throws {
+        let http = MockHTTPClient()
+        http.enqueue(.failure(URLError(.networkConnectionLost)))
+        http.enqueue(.json(["ok": true]))
+        let transport = try transport(http)
+        _ = try await transport.request(method: "GET", path: "/api/v1/ctx/traces")
+        #expect(http.callCount == 2)
+    }
 }

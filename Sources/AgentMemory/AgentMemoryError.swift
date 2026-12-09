@@ -115,6 +115,15 @@ enum AgentMemoryErrorFactory {
         )
     }
 
+    static func timedOut(after seconds: TimeInterval) -> AgentMemoryError {
+        AgentMemoryError(
+            kind: .base,
+            status: 0,
+            title: "Request timed out",
+            detail: String(format: "Exceeded %.0fms", seconds * 1000)
+        )
+    }
+
     static func connectionFailed(_ underlying: any Error) -> AgentMemoryError {
         AgentMemoryError(
             kind: .base,

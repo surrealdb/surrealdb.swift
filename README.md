@@ -1128,7 +1128,7 @@ do {
 
 ### Retries, timeouts, scope
 
-`GET` requests retry on connection errors and 5xx responses with backoff 250ms, 500ms, 1s (up to `maxRetries`, default 3). Writes are not retried, except `remember` / `rememberMany`, which carry an `Idempotency-Key` and so are retried safely. Default request timeout is 30 seconds, overridable on the `AgentMemory` initialiser.
+`GET` requests retry on connection errors and 5xx responses with backoff 250ms, 500ms, 1s (up to `maxRetries`, default 3). Writes are not retried, except `remember` / `rememberMany`, which carry an `Idempotency-Key` and so are retried safely. Default request timeout is 30 seconds, overridable on the `AgentMemory` initialiser. A request that runs out of time is not retried: it throws an `AgentMemoryError` titled "Request timed out" (status 0).
 
 Scope identifies the memory region a write targets. On requests that accept it (`remember`, `rememberMany`, `chat`, `sessions.create`, `documents.upload`), the `scope:` argument is a `Scope` value in disjunctive normal form: an OR of AND-clauses. A bare string is a single-path clause, a flat list is an OR of clauses, and a nested array is a single AND-clause, so the forms mix freely. All forms normalise to an ordered, de-duplicated list of clauses with empty paths and empty clauses dropped; omitting it uses the key's default write region. Note that a flat list of two or more paths means OR, not AND. To require several paths together, nest them in one clause.
 
