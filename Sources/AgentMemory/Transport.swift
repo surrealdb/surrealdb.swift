@@ -36,9 +36,7 @@ extension URLSession: HTTPClient {
         let stream = AsyncThrowingStream<String, any Error> { continuation in
             let task = Task {
                 do {
-                    for try await line in bytes.lines {
-                        continuation.yield(line)
-                    }
+                    try await forEachLine(of: bytes) { continuation.yield($0) }
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)

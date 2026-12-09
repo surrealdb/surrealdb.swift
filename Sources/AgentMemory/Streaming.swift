@@ -20,6 +20,28 @@ public struct ChatChunk: Sendable, Equatable {
     }
 }
 
+/// Calls `body` with each line of `bytes` as soon as its `\n` arrives, without
+/// the `\n` or one `\r` before it, and with the last line when the bytes end
+/// without a `\n`. Empty lines are passed on, because a blank line ends a
+/// Server-Sent Events frame. Only `\n` ends a line: other line separators, such
+/// as U+2028 inside a JSON string, stay part of it.
+func forEachLine<Bytes: AsyncSequence>(
+    of bytes: Bytes,
+    _ body: (String) -> Void
+) async throws where Bytes.Element == UInt8 {
+    var line: [UInt8] = []
+    for try await byte in bytes {
+        guard byte == UInt8(ascii: "\n") else {
+            line.append(byte)
+            continue
+        }
+        if line.last == UInt8(ascii: "\r") { line.removeLast() }
+        body(String(decoding: line, as: UTF8.self))
+        line.removeAll(keepingCapacity: true)
+    }
+    if !line.isEmpty { body(String(decoding: line, as: UTF8.self)) }
+}
+
 /// Incremental Server-Sent Events parser that turns a line stream into
 /// `ChatChunk` values. Mirrors the framing used by the Agent Memory chat endpoint:
 /// `event:` and `data:` fields accumulate until a blank line dispatches a frame.
