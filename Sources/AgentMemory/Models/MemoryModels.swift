@@ -25,8 +25,9 @@ public struct Turn: Sendable, Codable, Equatable {
     public let createdAt: String
 }
 
-struct TurnListResponse: Codable {
-    let turns: [Turn]
+public struct TurnListResponse: Sendable, Codable, Equatable, PagedResponse {
+    public let turns: [Turn]
+    public let page: PageMeta
 }
 
 // MARK: - Extraction (memory diff returned by ingestion)
@@ -191,8 +192,9 @@ public struct EntityView: Sendable, Codable, Equatable {
     public let relations: [RelationDetail]
 }
 
-struct EntityListResponse: Codable {
-    let entities: [EntityDetail]
+public struct EntityListResponse: Sendable, Codable, Equatable, PagedResponse {
+    public let entities: [EntityDetail]
+    public let page: PageMeta
 }
 
 struct EntityHistoryResponse: Codable {
@@ -258,8 +260,9 @@ public struct TraceRecord: Sendable, Codable, Equatable {
     public let createdAt: String
 }
 
-struct TraceListResponse: Codable {
-    let traces: [TraceRecord]
+public struct TraceListResponse: Sendable, Codable, Equatable, PagedResponse {
+    public let traces: [TraceRecord]
+    public let page: PageMeta
 }
 
 public struct ContradictionStats: Sendable, Codable, Equatable {

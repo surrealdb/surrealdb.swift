@@ -238,7 +238,11 @@ public struct AgentMemory: Sendable {
         try await memory.inspect(ref: ref, onBehalfOf: onBehalfOf)
     }
 
-    public func audit(limit: Int? = nil, onBehalfOf: String? = nil) async throws -> [AuditRow] {
-        try await memory.audit(limit: limit, onBehalfOf: onBehalfOf)
+    public func audit(limit: Int? = nil, cursor: String? = nil, onBehalfOf: String? = nil) async throws -> AuditResponse {
+        try await memory.audit(limit: limit, cursor: cursor, onBehalfOf: onBehalfOf)
+    }
+
+    public func auditAll(limit: Int? = nil, onBehalfOf: String? = nil) async throws -> [AuditRow] {
+        try await memory.auditAll(limit: limit, onBehalfOf: onBehalfOf)
     }
 }

@@ -21,7 +21,7 @@ public struct Document: Sendable, Codable, Equatable {
     public let processingCompletedAt: String?
 }
 
-public struct DocumentPage: Sendable, Codable, Equatable {
+public struct DocumentPage: Sendable, Codable, Equatable, PagedResponse {
     public let documents: [Document]
     public let page: PageMeta
 }
@@ -75,7 +75,7 @@ public struct Chunk: Sendable, Codable, Equatable {
     public let tokenCount: Int?
 }
 
-public struct ChunkPage: Sendable, Codable, Equatable {
+public struct ChunkPage: Sendable, Codable, Equatable, PagedResponse {
     public let chunks: [Chunk]
     public let page: PageMeta
 }
@@ -100,7 +100,7 @@ public struct Keyword: Sendable, Codable, Equatable {
     public let documentCount: Int
 }
 
-public struct KeywordPage: Sendable, Codable, Equatable {
+public struct KeywordPage: Sendable, Codable, Equatable, PagedResponse {
     public let keywords: [Keyword]
     public let page: PageMeta
 }

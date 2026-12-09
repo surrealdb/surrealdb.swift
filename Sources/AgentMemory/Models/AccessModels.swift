@@ -84,7 +84,7 @@ public struct KeyDetail: Sendable, Codable, Equatable {
     }
 }
 
-public struct KeyListResponse: Sendable, Codable, Equatable {
+public struct KeyListResponse: Sendable, Codable, Equatable, PagedResponse {
     public let keys: [KeyDetail]
     public let page: PageMeta
 }

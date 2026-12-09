@@ -8,7 +8,7 @@ public struct ScopeNode: Sendable, Codable, Equatable {
     public let tombstonedAt: String?
 }
 
-public struct ScopeListResponse: Sendable, Codable, Equatable {
+public struct ScopeListResponse: Sendable, Codable, Equatable, PagedResponse {
     public let scopes: [ScopeNode]
     public let page: PageMeta
 }
@@ -27,7 +27,7 @@ public struct Principal: Sendable, Codable, Equatable {
     public let grants: [String: [String]]
 }
 
-public struct PrincipalListResponse: Sendable, Codable, Equatable {
+public struct PrincipalListResponse: Sendable, Codable, Equatable, PagedResponse {
     public let principals: [Principal]
     public let page: PageMeta
 }
@@ -51,8 +51,9 @@ public struct AuditRow: Sendable, Codable, Equatable {
     public let createdAt: String
 }
 
-struct AuditResponse: Codable {
-    let rows: [AuditRow]
+public struct AuditResponse: Sendable, Codable, Equatable, PagedResponse {
+    public let rows: [AuditRow]
+    public let page: PageMeta
 }
 
 // MARK: - fsck (integrity report)

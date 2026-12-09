@@ -910,6 +910,8 @@ The surface is grouped into `documents` (Layer 0 knowledge), `memory` (retrieval
 
 Every method accepts an optional `onBehalfOf:` argument that performs the request as another principal (sent as the `X-Spectron-On-Behalf-Of` header), subject to your key's delegation grants. Writes to `remember` / `rememberMany` carry an `Idempotency-Key` derived from the request, so a retried write is deduplicated server-side rather than applied twice.
 
+List calls return one page: its rows and a `page` block. Pass `page.nextCursor` back as `cursor` for the next page; it is absent on the last one. `page.totalSize` is filled in when you pass `count: true`. To get every row, call `listAll` (`allChunks` for a document's chunks, `allTurns` for a session, `auditAll` for the audit log), which follows the cursors to the end.
+
 ### Documents
 
 Documents are uploaded as multipart form data. Optional metadata (`title`, `source`) is sent as a JSON part ahead of the file; the file's MIME type is inferred from the `AgentMemoryFile` you supply.

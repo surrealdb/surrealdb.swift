@@ -303,11 +303,11 @@ final class EndpointTests: XCTestCase {
             "latencyMs": 12,
             "cached": false,
             "createdAt": "2026-01-01T00:00:00Z"
-        ]]]))
+        ]], "page": ["hasMore": false]]))
         let client = try makeClient(http)
         let traces = try await client.traces.list(limit: 50)
-        XCTAssertEqual(traces.count, 1)
-        XCTAssertEqual(traces.first?.id, "trace:1")
+        XCTAssertEqual(traces.traces.count, 1)
+        XCTAssertEqual(traces.traces.first?.id, "trace:1")
         XCTAssertTrue(http.recorded.first!.url.absoluteString.contains("limit=50"))
     }
 
