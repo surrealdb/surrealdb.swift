@@ -48,4 +48,32 @@ import Testing
         }
         #expect(!keys.contains(""))
     }
+
+    /// Reads a query as a form-decoding server does: `+` is a space, then percent-decoding.
+    private func formDecoded(_ query: String) -> [String: String] {
+        var values: [String: String] = [:]
+        for pair in query.split(separator: "&") {
+            let parts = pair.split(separator: "=", maxSplits: 1).map {
+                $0.replacingOccurrences(of: "+", with: " ").removingPercentEncoding ?? ""
+            }
+            values[parts[0]] = parts.count > 1 ? parts[1] : ""
+        }
+        return values
+    }
+
+    @Test func queryValuesReachTheServerUnchanged() async throws {
+        let http = MockHTTPClient()
+        let memory = try client(http, maxRetries: 0)
+        // The mock answers nothing, so each call fails once its request is recorded.
+        _ = try? await memory.memory.audit(kind: "a&b=c", since: "2026-01-01T00:00:00+02:00", until: "50% off #1")
+        _ = try? await memory.documents.keywords.list(q: "c++ & go")
+        let queries = http.recorded.map { $0.url.query ?? "" }
+        #expect(queries.count == 2)
+        #expect(queries.allSatisfy { !$0.contains("+") })
+        let expected: [[String: String]] = [
+            ["kind": "a&b=c", "since": "2026-01-01T00:00:00+02:00", "until": "50% off #1"],
+            ["q": "c++ & go"]
+        ]
+        #expect(queries.map(formDecoded) == expected)
+    }
 }

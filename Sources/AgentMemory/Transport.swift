@@ -119,6 +119,8 @@ public actor AgentMemoryTransport {
         }
         if let query = query, !query.isEmpty {
             components.queryItems = query
+            // A server reads a bare `+` in a query as a space; `queryItems` leaves it unescaped.
+            components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         }
         guard let url = components.url else {
             throw AgentMemoryError(kind: .base, status: 0, title: "Invalid URL", detail: urlString)
