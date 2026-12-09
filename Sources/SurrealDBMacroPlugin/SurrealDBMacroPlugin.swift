@@ -204,8 +204,8 @@ private func expand(
         throw SurrealMacroError.message("#\(function) requires at least a model type argument.")
     }
 
-    let argumentList = node.arguments.map(\.description).joined(separator: ", ")
-    return "SurrealDSL.\(raw: function)(\(raw: argumentList))"
+    // The list's own text keeps each argument's label and the commas between them.
+    return "SurrealDSL.\(raw: function)(\(raw: node.arguments.trimmedDescription))"
 }
 
 /// An identifier without the backticks that let it be a keyword: `` `in` `` is the property `in`.

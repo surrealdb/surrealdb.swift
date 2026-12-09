@@ -587,6 +587,8 @@ let liveQuery    = #live(Person.self)
 let people = try await client.query(selectQuery)
 ```
 
+`#create`, `#update` and `#upsert` write the record from the `$content` parameter, or the name given as `contentBinding:`, which you bind when you send the query.
+
 ---
 
 ## Type-Safe Query DSL
@@ -711,12 +713,12 @@ let results = try await client.transaction { tx in
 }
 ```
 
-Typed `SurrealQuery<T>` values (including those produced by the macros and DSL) can be appended directly:
+Typed `SurrealQuery<T>` values (including those produced by the macros and DSL) can be appended directly, with their bindings. Bind the content of `#create`, `#update` and `#upsert` as you append them:
 
 ```swift
 try await client.transaction { tx in
-    tx.append(#create(Person.self))
-    tx.append(#update(Person.self, where: Person.Fields.name == "Ada"))
+    tx.append(#delete(Person.self, where: Person.Fields.age < 18))
+    tx.append(#create(Person.self).sql, bindings: ["content": try .fromEncodable(Person(id: nil, name: "Ada", age: 30))])
 }
 ```
 
@@ -726,9 +728,9 @@ To abort before flushing, simply throw from the closure; no `BEGIN` is sent.
 
 ```swift
 try await client.transaction { tx in
-    tx.append(#create(Person.self))
+    tx.append(#delete(Person.self, where: Person.Fields.age < 18))
     if shouldAbort { throw MyError.cancelled } // nothing is sent to the server
-    tx.append(#update(Person.self))
+    tx.append(#select(Person.self))
 }
 ```
 

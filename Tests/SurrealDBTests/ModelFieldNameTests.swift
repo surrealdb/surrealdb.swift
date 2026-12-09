@@ -29,3 +29,18 @@ func model_fieldsNameTheKeysCodableStores() {
     #expect(Likes.Fields.in.name == "in")
     #expect(Likes.Fields.out.name == "out")
 }
+
+@SurrealModel("person")
+private struct MacroPerson: Codable, Sendable {
+    var id: SurrealRecordID?
+    var age: Int
+}
+
+@Test
+func macros_takeEveryArgument() {
+    let selected = #select(MacroPerson.self, where: MacroPerson.Fields.age > 18, limit: 10)
+    #expect(selected.sql.hasPrefix("SELECT * FROM `person` WHERE `age` > $_pv"))
+    #expect(selected.sql.hasSuffix(" LIMIT 10;"))
+    let deleted = #delete(MacroPerson.self, where: MacroPerson.Fields.age < 18)
+    #expect(deleted.sql.contains("WHERE `age` < $_pv"))
+}

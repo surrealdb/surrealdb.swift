@@ -48,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `SurrealQL.escapeIdent(_:)`, `SurrealQL.escapeFieldPath(_:)` and `SurrealQL.quote(_:)` for callers writing their own SurrealQL.
 
 ### Fixed
+- The query macros failed to compile with more than one argument (`#select(Person.self, where: …)`): the expansion doubled the commas between arguments. The README's transaction examples, which appended `#create` and `#update` without binding their `$content`, now bind it.
 - A query that timed out kept running on the server and could still commit, `BEGIN … COMMIT` included, yet `requestTimeout` defaulted to 20 seconds, and `SurrealError.timeout` was marked transient with a suggestion to retry, which could apply a write twice. `requestTimeout` now defaults to no limit, as in the JS SDK; `.timeout` is no longer transient, and its suggestion and the option's documentation say the server may still apply a request that timed out.
 - With `requestTimeout` at zero or `.infinity`, WebSocket pings and the connect handshake waited without limit, so a server that stopped answering was never noticed and `connect()` to one could hang forever. They now have their own limit, the new `SurrealClientOptions.pongTimeout` (10 seconds by default), whatever `requestTimeout` is.
 - `import(_:)` and `export(_:)` gave up after `requestTimeout`, and the server stopped the dump part-way when the client did. They now run as long as the dump takes.
