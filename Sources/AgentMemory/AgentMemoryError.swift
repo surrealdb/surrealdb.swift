@@ -97,7 +97,7 @@ enum AgentMemoryErrorFactory {
 
         var retryAfter: TimeInterval? = nil
         if kind == .rateLimit {
-            let raw = headers["Retry-After"] ?? headers["retry-after"]
+            let raw = headers.first { $0.key.caseInsensitiveCompare("Retry-After") == .orderedSame }?.value
             if let raw, let d = Double(raw) {
                 retryAfter = d
             }
