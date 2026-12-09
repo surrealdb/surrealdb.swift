@@ -96,7 +96,7 @@ public actor AgentMemoryTransport {
             self.sleeper = sleeper
         } else {
             self.sleeper = { seconds in
-                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                try? await Task.sleep(nanoseconds: Retry.nanoseconds(seconds))
             }
         }
     }

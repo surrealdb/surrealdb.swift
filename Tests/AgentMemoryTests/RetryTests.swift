@@ -125,6 +125,20 @@ actor RecordedDelays {
         }
     }
 
+    @Test func waitsConvertToNanosecondsWithoutTrapping() {
+        #expect(Retry.nanoseconds(0.25) == 250_000_000)
+        #expect(Retry.nanoseconds(1) == 1_000_000_000)
+        #expect(Retry.nanoseconds(0) == 0)
+        #expect(Retry.nanoseconds(-1) == 0)
+        #expect(Retry.nanoseconds(.nan) == 0)
+        #expect(Retry.nanoseconds(.infinity) == 0)
+        #expect(Retry.nanoseconds(-.infinity) == 0)
+        #expect(Retry.nanoseconds(18_446_744_074) == .max)
+        #expect(Retry.nanoseconds(1e300) == .max)
+        #expect(Retry.nanoseconds(18_446_744_073) > 18_446_744_072_000_000_000)
+        #expect(Retry.nanoseconds(18_446_744_073) < .max)
+    }
+
     @Test func aConnectionFailureIsRetried() async throws {
         let http = MockHTTPClient()
         http.enqueue(.failure(URLError(.networkConnectionLost)))
