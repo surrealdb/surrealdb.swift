@@ -105,7 +105,9 @@ struct SSEParser {
         if isDone {
             return ChatChunk(delta: "", traceId: traceId, sessionId: sessionId, done: true, raw: json)
         }
-        let delta = obj["delta"]?.asString ?? obj["token"]?.asString ?? ""
+        // The chat stream labels its token frames `text`; `delta` and `token`
+        // are the shapes other streaming endpoints use.
+        let delta = obj["delta"]?.asString ?? obj["token"]?.asString ?? obj["text"]?.asString ?? ""
         return ChatChunk(delta: delta, traceId: traceId, sessionId: sessionId, done: false, raw: json)
     }
 }

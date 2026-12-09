@@ -74,6 +74,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Datetimes before 1970 were clamped to the epoch when sent. They're now sent as floored seconds plus forward-counting nanoseconds, as the server does, and malformed datetime tags throw instead of decoding to `NULL`.
 - Durations decoded as `""`. The server sends tag 14 as `[seconds, nanoseconds]`, and the SDK only read a string; it now decodes that form into the server's canonical text (`1h30m`), and sends `.duration` values in the same form. Malformed duration tags now throw instead of decoding to an empty string. A `.duration` whose text isn't a duration now fails to encode with `EncodingError` instead of being sent as tag 13 (a duration as text), which SurrealDB 4.0 refuses. New `SurrealValue.duration(seconds:nanoseconds:)` and `durationComponents` convert between the two.
 - Agent Memory: over `URLSession`, `chatStream` delivered nothing until the server closed the stream, and then one chunk holding the raw text of every frame. The line reader dropped the blank lines that end Server-Sent Events frames (and split lines at U+2028 inside JSON). Each frame now arrives as its own chunk as soon as its blank line does.
+- Agent Memory: every `chatStream` chunk had an empty `delta`. Only a frame's `delta` and `token` fields were read, and the chat stream sends its text in `text`, which is now read as well.
 
 ## [1.0.0]
 ### Changed
