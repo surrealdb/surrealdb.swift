@@ -2,6 +2,9 @@ import Foundation
 
 actor SurrealClientCore {
     private let engine: any RPCEngine
+    /// The session the client was created with, which each `connect()` after
+    /// a `close()` starts from again.
+    private let initialSession: SessionContext
     private var rootSession: SessionContext
     private var sessions: [SessionID: SessionContext] = [:]
     /// The server's refusal of a session's stored token (the root session's
@@ -37,6 +40,7 @@ actor SurrealClientCore {
     ) {
         self.status = status
         self.engine = engine
+        self.initialSession = sessionContext
         self.rootSession = sessionContext
         self.http = http
         self.checkServerVersion = checkServerVersion
@@ -143,6 +147,11 @@ actor SurrealClientCore {
         closeCount += 1
         reconnectReplayTask?.cancel()
         reconnectReplayTask = nil
+        // The next connect() starts afresh: whoever signed in, and what they
+        // selected and set, doesn't carry over.
+        rootSession = initialSession
+        sessions = [:]
+        refusedTokens = [:]
         await engine.close()
         status.send(.disconnected)
     }

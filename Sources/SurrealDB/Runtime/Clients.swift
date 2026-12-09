@@ -92,6 +92,10 @@ public actor SurrealClient: SurrealLiveQueryable, SurrealSessionScoped {
         try await core.connect()
     }
 
+    /// Closes the connection and forgets its state: the sign-in, the
+    /// namespace and database, the variables and the sessions made with
+    /// `newSession()`. A later `connect()` starts from the `SessionContext`
+    /// the client was created with.
     public func close() async {
         await core.close()
     }

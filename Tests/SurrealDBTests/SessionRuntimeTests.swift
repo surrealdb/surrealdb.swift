@@ -205,6 +205,26 @@ func core_forkSessionReplicatesStateOntoNewSession() async throws {
 }
 
 @Test
+func core_closeForgetsTheSessionStateForTheNextConnect() async throws {
+    let engine = MockSessionEngine()
+    let core = SurrealClientCore(engine: engine, sessionContext: .init(namespace: "init_ns", database: "init_db"))
+    try await core.connect()
+    try await core.use(namespace: "ns", database: "db", session: nil)
+    try await core.authenticate("user-token", session: nil)
+    try await core.set("x", value: .int(9), session: nil)
+    let child = try await core.createSession(cloneFrom: nil)
+
+    await core.close()
+    try await core.connect()
+
+    let root = try await core.sessionContext(for: nil)
+    #expect(root.namespace == "init_ns" && root.database == "init_db")
+    #expect(root.accessToken == nil && root.variables.isEmpty)
+    #expect(!(await core.hasSession(child)))
+    #expect(await engine.lastRequest("use")?.params == [.string("init_ns"), .string("init_db")])
+}
+
+@Test
 func core_destroySessionDetachesAndInvalidates() async throws {
     let engine = MockSessionEngine()
     let core = SurrealClientCore(engine: engine)
