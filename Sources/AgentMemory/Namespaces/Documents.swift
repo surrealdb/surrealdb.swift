@@ -222,7 +222,8 @@ public struct DocumentsNamespace: Sendable {
             method: "POST",
             path: "\(base)/query",
             jsonBody: data,
-            extraHeaders: delegationHeaders(onBehalfOf)
+            extraHeaders: delegationHeaders(onBehalfOf),
+            idempotent: true
         )
         return try await transport.decode(QueryResponse.self, from: respData)
     }
@@ -299,7 +300,8 @@ public struct KeywordsNamespace: Sendable {
             method: "POST",
             path: "\(base)/search",
             jsonBody: data,
-            extraHeaders: delegationHeaders(onBehalfOf)
+            extraHeaders: delegationHeaders(onBehalfOf),
+            idempotent: true
         )
         return try await transport.decode(KeywordSearchResponse.self, from: respData)
     }

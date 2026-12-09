@@ -62,7 +62,8 @@ public struct MemoryNamespace: Sendable {
             method: "POST",
             path: "\(base)/query",
             jsonBody: data,
-            extraHeaders: delegationHeaders(onBehalfOf)
+            extraHeaders: delegationHeaders(onBehalfOf),
+            idempotent: true
         )
         return try await transport.decode(MemoryQueryResponse.self, from: respData)
     }
@@ -87,7 +88,8 @@ public struct MemoryNamespace: Sendable {
             method: "POST",
             path: "\(base)/context",
             jsonBody: data,
-            extraHeaders: delegationHeaders(onBehalfOf)
+            extraHeaders: delegationHeaders(onBehalfOf),
+            idempotent: true
         )
         return try await transport.decode(ContextResult.self, from: respData)
     }
@@ -388,7 +390,8 @@ public struct AgentMemorySession: Sendable {
             method: "POST",
             path: "\(base)/context",
             jsonBody: data,
-            extraHeaders: delegationHeaders(onBehalfOf)
+            extraHeaders: delegationHeaders(onBehalfOf),
+            idempotent: true
         )
         return try await transport.decode(SessionContextResult.self, from: respData)
     }

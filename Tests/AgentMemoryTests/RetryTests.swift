@@ -100,6 +100,31 @@ actor RecordedDelays {
         #expect(http.callCount == 1)
     }
 
+    @Test func readsSentAsPostAreRetried() async throws {
+        typealias Read = (name: String, call: @Sendable (AgentMemory) async throws -> Void)
+        let reads: [Read] = [
+            ("recall", { _ = try await $0.recall("q") }),
+            ("context", { _ = try await $0.context("q") }),
+            ("session context", {
+                let session = AgentMemorySession(transport: $0.transport, contextId: "ctx", info: SessionInfo(id: "session:s1"))
+                _ = try await session.context("q")
+            }),
+            ("documents.query", { _ = try await $0.documents.query("q") }),
+            ("keywords.search", { _ = try await $0.documents.keywords.search("q") })
+        ]
+        for read in reads {
+            let http = MockHTTPClient()
+            http.enqueue(.failure(URLError(.networkConnectionLost)))
+            for _ in 0..<3 {
+                http.enqueue(.json(["message": "down"], status: 503))
+            }
+            let memory = AgentMemory(context: "ctx", transport: try transport(http))
+            await #expect(throws: AgentMemoryError.self, "\(read.name)") { try await read.call(memory) }
+            #expect(http.callCount == 4, "\(read.name)")
+            #expect(http.recorded.allSatisfy { $0.method == "POST" }, "\(read.name)")
+        }
+    }
+
     @Test func aConnectionFailureIsRetried() async throws {
         let http = MockHTTPClient()
         http.enqueue(.failure(URLError(.networkConnectionLost)))

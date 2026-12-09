@@ -84,6 +84,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Agent Memory: a `+` in a query value, such as a `since` time with a UTC offset or a keyword search for `c++`, reached the server as a space. It is now sent as `%2B`.
 - Agent Memory: a request that timed out was retried up to `maxRetries` times, each waiting the full timeout again (two minutes at the defaults), and then reported as "Connection failed". It now throws at once, with the title "Request timed out".
 - Agent Memory: cancelling the task awaiting a request threw an `AgentMemoryError` titled "Connection failed", and only after the request had been retried up to `maxRetries` times. It now throws `CancellationError` at once, and a request whose task is already cancelled is not sent.
+- Agent Memory: `recall`, `query`, `context`, a session's `context`, `documents.query` and `documents.keywords.search` were never retried after a connection failure or a 5xx response, because they are sent as `POST`. They only read, and are now retried as `GET` requests are.
 
 ## [1.0.0]
 ### Changed
