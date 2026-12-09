@@ -261,3 +261,9 @@ func integration_pingsFindASilentServerWithNoRequestTimeout() async throws {
     await #expect(throws: SurrealError.self) { _ = try await client.queryRaw("RETURN 1;") }
     #expect(Date().timeIntervalSince(started) < 10)
 }
+
+@Test
+func timeout_isOffByDefaultAndNotWorthRetryingBlindly() {
+    #expect(SurrealClientOptions().requestTimeout == 0)
+    #expect(!SurrealError.timeout.isTransient)
+}

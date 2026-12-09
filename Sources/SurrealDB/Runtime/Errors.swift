@@ -85,9 +85,12 @@ public enum SurrealError: Error, Sendable {
         }
     }
 
+    /// Whether the failure may pass if the request is sent again. Not a
+    /// timeout: the server may have applied the request, so sending a write
+    /// again could apply it twice.
     public var isTransient: Bool {
         switch self {
-        case .timeout, .connectionLost:
+        case .connectionLost:
             return true
         case .httpError(let code, _):
             return code == 429 || code == 503 || code == 504
@@ -154,7 +157,7 @@ extension SurrealError: LocalizedError {
         case .serverError(let obj) where obj.typedKind.isTransactionConflict:
             return "Safe to retry: a concurrent transaction modified the same data."
         case .timeout:
-            return "Retry the operation or increase requestTimeout in SurrealClientOptions."
+            return "The server may still have applied the request: check before sending a write again. To wait longer, increase requestTimeout in SurrealClientOptions."
         case .invalidSession:
             return "The session was closed or never existed; create a new one via newSession()/forkSession()."
         case .unsupportedServerVersion:

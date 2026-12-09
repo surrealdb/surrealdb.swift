@@ -844,13 +844,15 @@ Applies to both HTTP and WebSocket clients:
 
 ```swift
 SurrealClientOptions(
-    requestTimeout: 20,        // seconds, default 20
+    requestTimeout: 0,         // seconds, default 0: no limit
     pingInterval: 30,          // seconds, default 30
     pongTimeout: 10,           // seconds, default 10: how long a ping, or the connect, waits for the server
     checkServerVersion: true,  // default true
     negotiatesCBOR2: true      // default true: ask for cbor.2, fall back to cbor
 )
 ```
+
+`requestTimeout` only stops the client waiting. The server isn't told, and may still apply a write that timed out, so check before sending it again. To have the server stop a query, use SurrealQL's `TIMEOUT` clause.
 
 ### `SurrealWebSocketOptions`
 

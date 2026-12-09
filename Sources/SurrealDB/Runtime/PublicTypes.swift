@@ -2,8 +2,14 @@ import Foundation
 
 public struct SurrealClientOptions: Sendable {
     /// How long, in seconds, a request waits for its reply before it fails
-    /// with ``SurrealError/timeout``. Zero, a negative value or `.infinity`
-    /// waits without limit.
+    /// with ``SurrealError/timeout``. Zero (the default), a negative value or
+    /// `.infinity` waits without limit.
+    ///
+    /// The limit is the client's alone: the server isn't told, and may still
+    /// carry out a request the client stopped waiting for, so a write that
+    /// timed out may have been applied. Cancelling the calling task is the
+    /// same. To have the server stop a query, use SurrealQL's `TIMEOUT`
+    /// clause.
     public var requestTimeout: TimeInterval
     /// Seconds between WebSocket pings, at least one. `.infinity` sends none.
     public var pingInterval: TimeInterval
@@ -32,7 +38,7 @@ public struct SurrealClientOptions: Sendable {
     public var negotiatesCBOR2: Bool
 
     public init(
-        requestTimeout: TimeInterval = 20,
+        requestTimeout: TimeInterval = 0,
         pingInterval: TimeInterval = 30,
         pongTimeout: TimeInterval = 10,
         checkServerVersion: Bool = true,
