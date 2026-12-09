@@ -48,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `SurrealQL.escapeIdent(_:)`, `SurrealQL.escapeFieldPath(_:)` and `SurrealQL.quote(_:)` for callers writing their own SurrealQL.
 
 ### Fixed
+- With `requestTimeout` at zero or `.infinity`, WebSocket pings and the connect handshake waited without limit, so a server that stopped answering was never noticed and `connect()` to one could hang forever. They now have their own limit, the new `SurrealClientOptions.pongTimeout` (10 seconds by default), whatever `requestTimeout` is.
 - `import(_:)` and `export(_:)` gave up after `requestTimeout`, and the server stopped the dump part-way when the client did. They now run as long as the dump takes.
 - In `transaction { }`, a statement ending in a `--` or `#` comment swallowed the `;` appended after it, so the next statement ran into it and the query failed to parse. Each `;` now goes on a line of its own.
 - `transaction { }` never threw: when a statement failed it returned every row, the `BEGIN` and `COMMIT` included, as errors. It now throws the error of the statement that failed, as `SurrealError.serverError`, and returns one result per appended statement. A `BEGIN`, `COMMIT` or `CANCEL` among the statements, or a `RETURN` with statements after it, which committed the statements before it and skipped the rest, is refused with the new `SurrealError.invalidQuery` before anything is sent.

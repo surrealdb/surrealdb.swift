@@ -349,7 +349,7 @@ actor WebSocketRPCEngine: LiveRPCEngine, SessionCapableRPCEngine {
 
         let negotiated: any WireCodec
         do {
-            negotiated = try await withTimeout(seconds: clientOptions.requestTimeout) { [offeredCodec] in
+            negotiated = try await withTimeout(seconds: clientOptions.pongTimeout) { [offeredCodec] in
                 try await Self.handshake(socket, offering: offeredCodec)
             }
         } catch {
@@ -460,7 +460,7 @@ actor WebSocketRPCEngine: LiveRPCEngine, SessionCapableRPCEngine {
     private func startPingLoop(generation: Int) {
         guard let socket = task else { return }
         let pingInterval = max(clientOptions.pingInterval, 1)
-        let pongTimeout = clientOptions.requestTimeout
+        let pongTimeout = clientOptions.pongTimeout
         pingTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: pingInterval.sleepNanoseconds)

@@ -181,7 +181,7 @@ func integration_connectTimesOutWhenHandshakeIsNeverAnswered() async throws {
     // Nothing is forwarded, so the handshake is never answered.
     let client = try SurrealClient(
         endpoint: "ws://127.0.0.1:\(proxy.port)",
-        options: .init(requestTimeout: 0.5),
+        options: .init(pongTimeout: 0.5),
         websocketOptions: .init(reconnectEnabled: false)
     )
     proxy.setStalled(true)
@@ -211,7 +211,7 @@ func integration_closeAbandonsAConnectStillInHandshake() async throws {
 
     let client = try SurrealClient(
         endpoint: "ws://127.0.0.1:\(proxy.port)",
-        options: .init(requestTimeout: 60),
+        options: .init(pongTimeout: 60),
         websocketOptions: .init(reconnectEnabled: false)
     )
     defer { Task { await client.close() } }
@@ -244,7 +244,7 @@ func integration_cancellingConnectAbandonsTheHandshake() async throws {
 
     let client = try SurrealClient(
         endpoint: "ws://127.0.0.1:\(proxy.port)",
-        options: .init(requestTimeout: 60),
+        options: .init(pongTimeout: 60),
         websocketOptions: .init(reconnectEnabled: false)
     )
     defer { Task { await client.close() } }

@@ -107,7 +107,7 @@ func integration_wsConnectTimesOutAgainstASilentHost() async throws {
 
     let client = try SurrealClient(
         endpoint: "ws://127.0.0.1:\(proxy.port)",
-        options: .init(requestTimeout: 0.5),
+        options: .init(pongTimeout: 0.5),
         websocketOptions: .init(reconnectEnabled: false)
     )
     let started = Date()
@@ -238,4 +238,26 @@ func integration_importAndExportOutlastTheRequestTimeout() async throws {
     proxy.setHeld(false)
     try await imported.value
     #expect(try await exported.value.contains("OPTION IMPORT;"))
+}
+
+@Test(.timeLimit(.minutes(1)))
+func integration_pingsFindASilentServerWithNoRequestTimeout() async throws {
+    guard IntegrationEnv.canProxy else { return }
+
+    let proxy = TCPProxy(upstream: IntegrationEnv.host)
+    try await proxy.start()
+    defer { proxy.shutdown() }
+    let client = try SurrealClient(
+        endpoint: "ws://127.0.0.1:\(proxy.port)",
+        options: .init(requestTimeout: 0, pingInterval: 1, pongTimeout: 1),
+        websocketOptions: .init(reconnectEnabled: false)
+    )
+    try await client.connect()
+    defer { Task { await client.close() } }
+
+    // The query itself waits without limit; the unanswered ping ends it.
+    proxy.setStalled(true)
+    let started = Date()
+    await #expect(throws: SurrealError.self) { _ = try await client.queryRaw("RETURN 1;") }
+    #expect(Date().timeIntervalSince(started) < 10)
 }

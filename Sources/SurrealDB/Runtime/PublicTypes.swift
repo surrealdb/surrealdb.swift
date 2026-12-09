@@ -2,12 +2,16 @@ import Foundation
 
 public struct SurrealClientOptions: Sendable {
     /// How long, in seconds, a request waits for its reply before it fails
-    /// with ``SurrealError/timeout``. Over WebSocket it also bounds the
-    /// connect handshake and each ping, and zero, a negative value or
-    /// `.infinity` waits without limit.
+    /// with ``SurrealError/timeout``. Zero, a negative value or `.infinity`
+    /// waits without limit.
     public var requestTimeout: TimeInterval
     /// Seconds between WebSocket pings, at least one. `.infinity` sends none.
     public var pingInterval: TimeInterval
+    /// How long, in seconds, the server has to answer a WebSocket ping,
+    /// including the one each connection opens with, before the connection
+    /// is treated as dead. Zero, a negative value or `.infinity` waits
+    /// without limit.
+    public var pongTimeout: TimeInterval
     /// Whether `connect()` checks the server's version against
     /// ``ServerVersion/minimum`` and ``ServerVersion/maximum`` and refuses
     /// unsupported servers.
@@ -30,11 +34,13 @@ public struct SurrealClientOptions: Sendable {
     public init(
         requestTimeout: TimeInterval = 20,
         pingInterval: TimeInterval = 30,
+        pongTimeout: TimeInterval = 10,
         checkServerVersion: Bool = true,
         negotiatesCBOR2: Bool = true
     ) {
         self.requestTimeout = requestTimeout
         self.pingInterval = pingInterval
+        self.pongTimeout = pongTimeout
         self.checkServerVersion = checkServerVersion
         self.negotiatesCBOR2 = negotiatesCBOR2
     }
