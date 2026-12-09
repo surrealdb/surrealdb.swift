@@ -1,0 +1,42 @@
+import Foundation
+import Testing
+@testable import AgentMemory
+
+/// Collects the waits a transport asks its sleeper for.
+actor RecordedDelays {
+    private(set) var values: [TimeInterval] = []
+
+    func append(_ value: TimeInterval) {
+        values.append(value)
+    }
+}
+
+@Suite struct RetryTests {
+    private func transport(
+        _ http: MockHTTPClient,
+        maxRetries: Int = AgentMemoryTransport.defaultMaxRetries,
+        delays: RecordedDelays = RecordedDelays()
+    ) throws -> AgentMemoryTransport {
+        try AgentMemoryTransport(
+            endpoint: "https://api.memory.test",
+            apiKey: "k",
+            maxRetries: maxRetries,
+            client: http,
+            sleeper: { await delays.append($0) }
+        )
+    }
+
+    @Test func retriesPastTheBackoffScheduleWaitOneSecond() async throws {
+        let http = MockHTTPClient()
+        for _ in 0..<6 {
+            http.enqueue(.json(["message": "down"], status: 503))
+        }
+        let delays = RecordedDelays()
+        let transport = try transport(http, maxRetries: 5, delays: delays)
+        await #expect(throws: AgentMemoryError.self) {
+            try await transport.request(method: "GET", path: "/api/v1/ctx/traces")
+        }
+        #expect(http.callCount == 6)
+        #expect(await delays.values == [0.25, 0.5, 1.0, 1.0, 1.0])
+    }
+}

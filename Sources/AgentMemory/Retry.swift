@@ -8,6 +8,12 @@ public enum Retry {
         return Array(backoffSeconds.prefix(capped))
     }
 
+    /// The wait before retry `attempt` (counted from 0): the schedule's entry,
+    /// or 1 s past the schedule's end.
+    static func delay(_ schedule: [TimeInterval], attempt: Int) -> TimeInterval {
+        attempt < schedule.count ? schedule[attempt] : 1.0
+    }
+
     public static func shouldRetry(method: String, status: Int?, attempt: Int, maxRetries: Int, idempotent: Bool = false) -> Bool {
         if attempt >= maxRetries { return false }
         // GET is always safe to retry. Other verbs are retried only when the

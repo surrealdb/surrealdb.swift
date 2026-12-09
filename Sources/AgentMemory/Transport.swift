@@ -185,7 +185,7 @@ public actor AgentMemoryTransport {
                 (data, response) = try await client.data(for: req)
             } catch {
                 if Retry.shouldRetry(method: methodUpper, status: nil, attempt: attempt, maxRetries: maxRetries, idempotent: idempotent) {
-                    await sleeper(schedule[attempt])
+                    await sleeper(Retry.delay(schedule, attempt: attempt))
                     attempt += 1
                     continue
                 }
@@ -198,7 +198,7 @@ public actor AgentMemoryTransport {
             let status = http.statusCode
 
             if status >= 400 && Retry.shouldRetry(method: methodUpper, status: status, attempt: attempt, maxRetries: maxRetries, idempotent: idempotent) {
-                await sleeper(schedule[attempt])
+                await sleeper(Retry.delay(schedule, attempt: attempt))
                 attempt += 1
                 continue
             }

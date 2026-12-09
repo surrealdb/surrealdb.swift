@@ -76,6 +76,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Agent Memory: over `URLSession`, `chatStream` delivered nothing until the server closed the stream, and then one chunk holding the raw text of every frame. The line reader dropped the blank lines that end Server-Sent Events frames (and split lines at U+2028 inside JSON). Each frame now arrives as its own chunk as soon as its blank line does.
 - Agent Memory: every `chatStream` chunk had an empty `delta`. Only a frame's `delta` and `token` fields were read, and the chat stream sends its text in `text`, which is now read as well.
 - Agent Memory: a failure the server reported part-way through `chatStream` (an `error` frame, or a frame whose `error` is a string) came out as an empty chunk, and the stream then ended as if the reply were complete. The stream now ends by throwing `AgentMemoryError` of the new kind `.stream` (`isStream`), with status 0, the title "Chat stream failed" and the server's message as `detail` (source-breaking for a `switch` over `AgentMemoryError.Kind` with no `default`).
+- Agent Memory: a `maxRetries` above 3 crashed on the fourth retry, which read past the end of the three-step backoff schedule. Retries past the schedule now wait 1 s each.
 
 ## [1.0.0]
 ### Changed
