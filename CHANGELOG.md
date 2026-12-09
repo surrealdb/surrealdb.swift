@@ -48,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `SurrealQL.escapeIdent(_:)`, `SurrealQL.escapeFieldPath(_:)` and `SurrealQL.quote(_:)` for callers writing their own SurrealQL.
 
 ### Fixed
+- `@SurrealModel` named each field after its Swift property, ignoring `CodingKeys` and keeping the backticks of a property such as `` `in` ``, so a predicate could name a field no record has: `Fields.firstName != "Ada"` held for every record, and `delete(_:where:)` with it emptied the table. Fields now name the key `Codable` stores, and a property that `CodingKeys` leaves out gets no field.
 - After a WebSocket reconnect, a session whose stored token the server refused (an expired one, say) carried on signed out without a word: the client reported `.connected`, and requests and re-issued live queries ran as an anonymous user. The client now forgets the token, the session's calls throw the server's error until `signin`, `signup`, `authenticate`, `invalidate` or `reset`, and its live streams finish. `connect()` treats a refused token the same way, rather than failing.
 - Geometries other than points decoded with empty coordinates: the server tags each point inside a line, each line inside a polygon, and so on. The client now reads and writes that form, and closes an open polygon ring as the server does.
 - A record id in tag 8 as SurrealQL text (`person:⟨a b⟩`, `person:[1, 'x']`, `person:u'…'`) kept its key as raw text. It's now parsed.
