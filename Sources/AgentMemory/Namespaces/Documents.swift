@@ -115,7 +115,7 @@ public struct DocumentsNamespace: Sendable {
             ("cursor", cursor),
             ("count", count),
             ("page", page),
-            ("page_size", pageSize)
+            ("pageSize", pageSize)
         ])
         return try await transport.get(
             "\(base)/\(AgentMemoryTransport.quotePath(documentId))/chunks",
@@ -153,12 +153,12 @@ public struct DocumentsNamespace: Sendable {
     ) async throws -> DocumentPage {
         let q = QueryItems.from([
             ("status", status?.rawValue),
-            ("mime_type", mimeType),
+            ("mimeType", mimeType),
             ("limit", limit),
             ("cursor", cursor),
             ("count", count),
             ("page", page),
-            ("page_size", pageSize)
+            ("pageSize", pageSize)
         ])
         return try await transport.get(base, query: q, extraHeaders: delegationHeaders(onBehalfOf), as: DocumentPage.self)
     }

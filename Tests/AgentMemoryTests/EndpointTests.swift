@@ -59,9 +59,9 @@ final class EndpointTests: XCTestCase {
         let url = http.recorded.first!.url.absoluteString
         XCTAssertTrue(url.contains("/documents?"))
         XCTAssertTrue(url.contains("status=ready"))
-        XCTAssertTrue(url.contains("mime_type=application/pdf") || url.contains("mime_type=application%2Fpdf"))
+        XCTAssertTrue(url.contains("mimeType=application/pdf") || url.contains("mimeType=application%2Fpdf"))
         XCTAssertTrue(url.contains("page=1"))
-        XCTAssertTrue(url.contains("page_size=10"))
+        XCTAssertTrue(url.contains("pageSize=10"))
     }
 
     func testDocumentUploadSendsMetadataPart() async throws {

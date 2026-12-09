@@ -76,4 +76,19 @@ import Testing
         ]
         #expect(queries.map(formDecoded) == expected)
     }
+
+    @Test func documentListsNameTheirFiltersAsTheAPIDoes() async throws {
+        let http = MockHTTPClient()
+        let memory = try client(http, maxRetries: 0)
+        // The mock answers nothing, so each call fails once its request is recorded.
+        _ = try? await memory.documents.list(status: .ready, mimeType: "application/pdf", page: 2, pageSize: 10)
+        _ = try? await memory.documents.chunks("document:d1", page: 2, pageSize: 10)
+        _ = try? await memory.documents.keywords.list(page: 2, pageSize: 10)
+        let expected: [[String: String]] = [
+            ["status": "ready", "mimeType": "application/pdf", "page": "2", "pageSize": "10"],
+            ["page": "2", "pageSize": "10"],
+            ["page": "2", "pageSize": "10"]
+        ]
+        #expect(http.recorded.map { formDecoded($0.url.query ?? "") } == expected)
+    }
 }
