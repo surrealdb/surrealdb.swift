@@ -18,9 +18,11 @@ enum QueryItems {
 }
 
 extension JSONValue {
+    /// Encodes a request body with its keys sorted, so equal payloads give
+    /// equal bytes and an identical write derives the same idempotency key.
     static func encodeObject(_ object: [String: JSONValue]) throws -> Data {
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.withoutEscapingSlashes]
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return try encoder.encode(object)
     }
 }
