@@ -87,6 +87,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Agent Memory: `recall`, `query`, `context`, a session's `context`, `documents.query` and `documents.keywords.search` were never retried after a connection failure or a 5xx response, because they are sent as `POST`. They only read, and are now retried as `GET` requests are.
 - Agent Memory: `chatStream` yielded a frame the stream ended in the middle of, as raw text when its JSON was cut short, and went on yielding frames after the one marked done. A frame the body ends before completing is now dropped, and the stream ends with the done frame.
 - Agent Memory: `documents.list(mimeType:)` and the `pageSize` of `documents.list` and `documents.chunks(_:)` had no effect, because they were sent as `mime_type` and `page_size`. They are now sent as `mimeType` and `pageSize`, the names the API reads.
+- Agent Memory: the filename of `documents.upload` and `documents.replace` was sent unescaped, so a `"` in it cut the name short and a CR or LF in it could add headers to the file part. It is now escaped as `FormData` escapes it: `"` as `%22`, CR as `%0D` and LF as `%0A`.
 
 ## [1.0.0]
 ### Changed

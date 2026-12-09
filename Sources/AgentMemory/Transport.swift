@@ -419,7 +419,7 @@ public struct MultipartForm: Sendable {
 
     public mutating func appendFile(_ name: String, filename: String?, mimeType: String?, data: Data) {
         appendBoundary()
-        let fname = filename ?? "upload"
+        let fname = Self.escapeQuoted(filename ?? "upload")
         appendLine("Content-Disposition: form-data; name=\"\(name)\"; filename=\"\(fname)\"")
         appendLine("Content-Type: \(mimeType ?? "application/octet-stream")")
         appendLine("")
@@ -430,6 +430,22 @@ public struct MultipartForm: Sendable {
     public mutating func finalize() -> Data {
         body.append("--\(boundary)--\r\n".data(using: .utf8)!)
         return body
+    }
+
+    /// Escapes a quoted header parameter as `FormData` does, so it can neither
+    /// end the quotes nor start a new header line: `"` as `%22`, CR as `%0D`
+    /// and LF as `%0A`.
+    static func escapeQuoted(_ value: String) -> String {
+        var escaped = ""
+        for scalar in value.unicodeScalars {
+            switch scalar {
+            case "\"": escaped += "%22"
+            case "\r": escaped += "%0D"
+            case "\n": escaped += "%0A"
+            default: escaped.unicodeScalars.append(scalar)
+            }
+        }
+        return escaped
     }
 
     private mutating func appendBoundary() {
