@@ -23,9 +23,7 @@ public struct Document: Sendable, Codable, Equatable {
 
 public struct DocumentPage: Sendable, Codable, Equatable {
     public let documents: [Document]
-    public let page: Int
-    public let pageSize: Int
-    public let total: Int
+    public let page: PageMeta
 }
 
 public struct UploadResponse: Sendable, Codable, Equatable {
@@ -79,9 +77,7 @@ public struct Chunk: Sendable, Codable, Equatable {
 
 public struct ChunkPage: Sendable, Codable, Equatable {
     public let chunks: [Chunk]
-    public let page: Int
-    public let pageSize: Int
-    public let total: Int
+    public let page: PageMeta
 }
 
 // MARK: - Keywords
@@ -106,9 +102,7 @@ public struct Keyword: Sendable, Codable, Equatable {
 
 public struct KeywordPage: Sendable, Codable, Equatable {
     public let keywords: [Keyword]
-    public let page: Int
-    public let pageSize: Int
-    public let total: Int
+    public let page: PageMeta
 }
 
 public struct KeywordDocument: Sendable, Codable, Equatable {

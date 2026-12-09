@@ -13,8 +13,9 @@ public struct ScopesNamespace: Sendable {
         self.base = "\(Paths.endUserBase(contextId))/scopes"
     }
 
-    public func list(onBehalfOf: String? = nil) async throws -> [ScopeNode] {
-        try await transport.get(base, extraHeaders: delegationHeaders(onBehalfOf), as: [ScopeNode].self)
+    /// Lists one page of registered scope nodes.
+    public func list(onBehalfOf: String? = nil) async throws -> ScopeListResponse {
+        try await transport.get(base, extraHeaders: delegationHeaders(onBehalfOf), as: ScopeListResponse.self)
     }
 
     @discardableResult
@@ -80,8 +81,9 @@ public struct PrincipalsNamespace: Sendable {
         self.base = "\(Paths.endUserBase(contextId))/principals"
     }
 
-    public func list(onBehalfOf: String? = nil) async throws -> [Principal] {
-        try await transport.get(base, extraHeaders: delegationHeaders(onBehalfOf), as: [Principal].self)
+    /// Lists one page of the context's principals.
+    public func list(onBehalfOf: String? = nil) async throws -> PrincipalListResponse {
+        try await transport.get(base, extraHeaders: delegationHeaders(onBehalfOf), as: PrincipalListResponse.self)
     }
 
     public func get(_ principalId: String, onBehalfOf: String? = nil) async throws -> Principal {

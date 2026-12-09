@@ -52,9 +52,7 @@ final class EndpointTests: XCTestCase {
         let http = MockHTTPClient()
         http.enqueue(.json([
             "documents": [],
-            "page": 0,
-            "pageSize": 10,
-            "total": 0
+            "page": ["hasMore": false]
         ]))
         let client = try makeClient(http)
         _ = try await client.documents.list(status: .ready, mimeType: "application/pdf", page: 1, pageSize: 10)

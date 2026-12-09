@@ -34,8 +34,9 @@ public struct KeysNamespace: Sendable {
         return try await transport.decode(MintedKey.self, from: respData)
     }
 
-    public func list(onBehalfOf: String? = nil) async throws -> [KeyDetail] {
-        try await transport.get(base, extraHeaders: delegationHeaders(onBehalfOf), as: [KeyDetail].self)
+    /// Lists one page of key metadata (secrets are never included).
+    public func list(onBehalfOf: String? = nil) async throws -> KeyListResponse {
+        try await transport.get(base, extraHeaders: delegationHeaders(onBehalfOf), as: KeyListResponse.self)
     }
 
     public func delete(_ keyName: String, onBehalfOf: String? = nil) async throws {
