@@ -57,7 +57,8 @@ public struct SurrealWebSocketOptions: Sendable {
     public var reconnectEnabled: Bool
     /// How many reconnect attempts to make after a drop before giving up.
     /// The count starts again after each successful reconnect. A negative
-    /// value (`-1`) retries without limit; `0` never reconnects.
+    /// value (`-1`, the default) retries without limit; `0` never
+    /// reconnects.
     public var maxReconnectAttempts: Int
     /// The delay before the first attempt; each later attempt doubles it.
     public var reconnectBaseDelay: TimeInterval
@@ -66,7 +67,7 @@ public struct SurrealWebSocketOptions: Sendable {
 
     public init(
         reconnectEnabled: Bool = true,
-        maxReconnectAttempts: Int = 8,
+        maxReconnectAttempts: Int = -1,
         reconnectBaseDelay: TimeInterval = 0.5,
         reconnectMaxDelay: TimeInterval = 30
     ) {

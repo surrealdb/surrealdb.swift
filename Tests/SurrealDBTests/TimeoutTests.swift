@@ -263,6 +263,11 @@ func integration_pingsFindASilentServerWithNoRequestTimeout() async throws {
 }
 
 @Test
+func reconnect_retriesWithoutLimitByDefault() {
+    #expect(SurrealWebSocketOptions().maxReconnectAttempts == -1)
+}
+
+@Test
 func timeout_isOffByDefaultAndNotWorthRetryingBlindly() {
     #expect(SurrealClientOptions().requestTimeout == 0)
     #expect(!SurrealError.timeout.isTransient)

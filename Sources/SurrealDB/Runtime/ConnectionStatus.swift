@@ -12,7 +12,7 @@ public enum SurrealConnectionStatus: Sendable, Hashable {
     /// sessions and live queries have been restored.
     case connected
     /// The WebSocket dropped and the client is retrying; `attempt` counts
-    /// from 1 up to `maxReconnectAttempts`.
+    /// from 1, up to `maxReconnectAttempts` when that has a limit.
     case reconnecting(attempt: Int)
 }
 
