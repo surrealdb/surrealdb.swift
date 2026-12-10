@@ -22,8 +22,10 @@ actor WebSocketRPCEngine: LiveRPCEngine, SessionCapableRPCEngine {
     /// Notifications for live queries with no stream yet: the server can
     /// send one before the `LIVE SELECT` reply has been handled, or for a
     /// query started with raw SurrealQL that `liveOf` attaches to later.
+    /// `ended` once one couldn't be decoded: the stream gets the events
+    /// before it, then finishes, as it would have had it been open.
     /// Bounded: the oldest query ids and events are dropped first.
-    private var liveBuffer: [UUID: [LiveWireEvent]] = [:]
+    private var liveBuffer: [UUID: (events: [LiveWireEvent], ended: Bool)] = [:]
     private var liveBufferOrder: [UUID] = []
     static let liveBufferMaxQueries = 64
     static let liveBufferMaxEvents = 256
@@ -287,7 +289,7 @@ actor WebSocketRPCEngine: LiveRPCEngine, SessionCapableRPCEngine {
 
     private func deliver(_ event: LiveWireEvent) {
         guard let continuation = liveContinuations[event.queryID] else {
-            buffer(event)
+            buffer(event.queryID, event)
             return
         }
         continuation.yield(event)
@@ -297,34 +299,43 @@ actor WebSocketRPCEngine: LiveRPCEngine, SessionCapableRPCEngine {
         }
     }
 
-    private func buffer(_ event: LiveWireEvent) {
-        let id = event.queryID
+    /// Holds `event` for a query with no stream yet; `nil` marks that one
+    /// for it couldn't be decoded.
+    private func buffer(_ id: UUID, _ event: LiveWireEvent?) {
         if liveBuffer[id] == nil {
             liveBufferOrder.append(id)
             if liveBufferOrder.count > Self.liveBufferMaxQueries {
                 liveBuffer.removeValue(forKey: liveBufferOrder.removeFirst())
             }
         }
-        var events = liveBuffer[id, default: []]
-        events.append(event)
-        if events.count > Self.liveBufferMaxEvents {
-            events.removeFirst(events.count - Self.liveBufferMaxEvents)
+        var entry = liveBuffer[id, default: ([], false)]
+        guard !entry.ended else { return }
+        if let event {
+            entry.events.append(event)
+            if entry.events.count > Self.liveBufferMaxEvents {
+                entry.events.removeFirst(entry.events.count - Self.liveBufferMaxEvents)
+            }
+        } else {
+            entry.ended = true
         }
-        liveBuffer[id] = events
+        liveBuffer[id] = entry
     }
 
     private func deliverBuffered(to queryID: UUID) {
-        guard let events = dropBuffered(queryID) else { return }
-        for event in events {
+        guard let entry = dropBuffered(queryID) else { return }
+        for event in entry.events {
             deliver(event)
+        }
+        if entry.ended {
+            liveContinuations.removeValue(forKey: queryID)?.finish()
         }
     }
 
     @discardableResult
-    private func dropBuffered(_ queryID: UUID) -> [LiveWireEvent]? {
-        guard let events = liveBuffer.removeValue(forKey: queryID) else { return nil }
+    private func dropBuffered(_ queryID: UUID) -> (events: [LiveWireEvent], ended: Bool)? {
+        guard let entry = liveBuffer.removeValue(forKey: queryID) else { return nil }
         liveBufferOrder.removeAll { $0 == queryID }
-        return events
+        return entry
     }
 
     // MARK: - Socket lifecycle
@@ -506,8 +517,11 @@ actor WebSocketRPCEngine: LiveRPCEngine, SessionCapableRPCEngine {
             // value this client doesn't know): it ends its own live stream,
             // rather than leave out a change without a word.
             if let queryID = codec.liveQueryID(in: data) {
-                dropBuffered(queryID)
-                liveContinuations.removeValue(forKey: queryID)?.finish()
+                if let continuation = liveContinuations.removeValue(forKey: queryID) {
+                    continuation.finish()
+                } else {
+                    buffer(queryID, nil)
+                }
                 return
             }
             // A message that can't be matched to anything might have been any

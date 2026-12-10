@@ -72,7 +72,8 @@ func duplicateKeys_areFoundWhereverAndHoweverTheyAreSpelled() throws {
 /// A minimal CBOR WebSocket server: answers `version`, and every other
 /// request with `null` except `query`, which gets one row, or a malformed UUID tag when the
 /// SQL is `BAD`. The SQL `NOTIFY` first sends the live query in its `id`
-/// binding a notification holding a tag no client knows.
+/// binding a notification holding a tag no client knows, and `NOTIFY_OK`
+/// one holding the number 7.
 private final class FakeSurreal: @unchecked Sendable {
     private let queue = DispatchQueue(label: "fake-surreal")
     private var listener: NWListener?
@@ -122,13 +123,16 @@ private final class FakeSurreal: @unchecked Sendable {
 
     private func notification(for data: Data) throws -> Data? {
         guard case .map(let request) = try CBORSerialization.cbor(from: data),
-              case .array(let params)? = request[.utf8String("params")], params.first == .utf8String("NOTIFY"),
+              case .array(let params)? = request[.utf8String("params")],
+              params.first == .utf8String("NOTIFY") || params.first == .utf8String("NOTIFY_OK"),
               case .map(let bindings)? = params.last
         else { return nil }
         var notification = CBOR.Map()
         notification[.utf8String("id")] = bindings[.utf8String("id")]
         notification[.utf8String("action")] = .utf8String("CREATE")
-        notification[.utf8String("result")] = .tagged(CBOR.Tag(rawValue: 250), .utf8String("x"))
+        notification[.utf8String("result")] = params.first == .utf8String("NOTIFY")
+            ? .tagged(CBOR.Tag(rawValue: 250), .utf8String("x"))
+            : .unsignedInt(7)
         var message = CBOR.Map()
         message[.utf8String("result")] = .map(notification)
         return try CBORSerialization.data(from: .map(message))
@@ -233,4 +237,31 @@ func malformedTags_anUnmatchableReplyResetsTheConnection() async throws {
     // ...and the client carries on over a new connection.
     #expect(await eventually { (try? await client.queryRaw("GOOD", bindings: [:]).first?.result) == .int(1) })
     #expect(server.connections == 2)
+}
+
+@Test
+func malformedTags_aBadNotificationBeforeTheStreamEndsItThere() async throws {
+    let server = FakeSurreal()
+    try await server.start()
+    defer { server.stop() }
+
+    let client = try SurrealClient(endpoint: "ws://127.0.0.1:\(server.port)", websocketOptions: .init(reconnectEnabled: false))
+    try await client.connect()
+    defer { Task { await client.close() } }
+
+    // All three arrive before anything listens for the query.
+    let queryID = UUID()
+    for sql in ["NOTIFY_OK", "NOTIFY", "NOTIFY_OK"] {
+        _ = try await client.queryRaw(sql, bindings: ["id": .uuid(queryID)])
+    }
+    let stream = try await client.liveOf(queryID, as: SurrealValue.self)
+
+    // The stream gets what came before the bad one, then ends, as it does
+    // when the bad one arrives with the stream open.
+    let delivered = try await withTimeout(seconds: 5) {
+        var values: [SurrealValue?] = []
+        for await event in stream { values.append(event.decoded) }
+        return values
+    }
+    #expect(delivered == [.int(7)])
 }
