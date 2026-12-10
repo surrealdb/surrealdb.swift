@@ -20,3 +20,8 @@ http query-values-survive-the-full-stack
 # carries them. cbor.2 keeps their width, and the driver reports it.
 ws query-sized-numbers-widen-over-plain-cbor cbor.2
 http query-sized-numbers-widen-over-plain-cbor cbor.2
+
+# run() calls the function through a query, as JS does, so that over HTTP it
+# sees the session's variables; --deny-rpc run blocks only the run method.
+ws deny-rpc-run-is-not-bypassed
+http deny-rpc-run-is-not-bypassed
