@@ -210,3 +210,22 @@ func recordIDMethods_refuseARangeKeyBeforeSending() async throws {
         }
     }
 }
+
+@Test
+func integration_deleteReturnsTheDeletedRecords() async throws {
+    guard IntegrationEnv.enabled else { return }
+
+    for endpoint in integrationEndpoints {
+        let client = try await integrationClient(endpoint)
+        defer { Task { await client.close() } }
+        for key in 1...3 {
+            _ = try await client.create(recordID: SurrealRecordID(table: "item", id: .int(Int64(key))), content: Item(name: "i\(key)", qty: key))
+        }
+
+        let one = try await client.delete(recordID: SurrealRecordID(table: "item", id: .int(1)), as: Item.self)
+        #expect(one?.name == "i1", "\(endpoint)")
+        #expect(try await client.delete(Item.self, where: Item.Fields.name == "i2").map(\.name) == ["i2"], "\(endpoint)")
+        #expect(try await client.deleteAll(Item.self).map(\.name) == ["i3"], "\(endpoint)")
+        #expect(try await client.select(Item.self).isEmpty, "\(endpoint)")
+    }
+}

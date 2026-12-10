@@ -53,6 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `SurrealQL.escapeIdent(_:)`, `SurrealQL.escapeFieldPath(_:)` and `SurrealQL.quote(_:)` for callers writing their own SurrealQL.
 
 ### Fixed
+- `delete(recordID:as:)`, `delete(_:where:)`, `deleteAll(_:)` and `SurrealDSL.delete` (`#delete`) returned no records, since a `DELETE` returns nothing unless asked. They now return the deleted records as they were, as `delete(range:as:)` and the JavaScript SDK do.
 - `@SurrealModel` took its table name from the literal's source text, so an escape such as `\u{E9}` or `\t` became part of the name. The name is now the string the literal stands for, raw strings included.
 - A binding name passed to the query DSL (`contentBinding:`, `bind(_:as:)`) was written into the statement as `$name` unchecked, so a name with a space, `;` or other punctuation ended the parameter and the rest ran as SurrealQL. A name that isn't a plain identifier is now written escaped, as `$`name``.
 - Record access variables named `NS`, `DB` or `AC` chose the namespace, database or access method the user signed in to, since the server reads those names before `ns`, `db` and `ac`. A variable named any of these, in any case, is now refused with `invalidCredentials`.

@@ -308,7 +308,7 @@ public enum SurrealDSL {
         if let whereRaw {
             sql += " WHERE \(whereRaw)"
         }
-        return .init(sql: sql + ";", bindings: allBindings)
+        return .init(sql: sql + " RETURN BEFORE;", bindings: allBindings)
     }
 
     public static func live<Model: SurrealModel & Decodable & Sendable>(

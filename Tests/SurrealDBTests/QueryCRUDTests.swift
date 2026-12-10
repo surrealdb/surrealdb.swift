@@ -32,7 +32,7 @@ func queryDSL_buildsFullCRUDStatements() {
     #expect(upsert.sql == "UPSERT `crud_person` CONTENT $payload WHERE name = \"Ada\";")
 
     let delete = SurrealDSL.delete(CRUDPerson.self, where: SurrealPredicate(raw: "age >= 18"))
-    #expect(delete.sql == "DELETE `crud_person` WHERE age >= 18;")
+    #expect(delete.sql == "DELETE `crud_person` WHERE age >= 18 RETURN BEFORE;")
 }
 
 @Test

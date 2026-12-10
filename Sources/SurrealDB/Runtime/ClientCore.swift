@@ -804,7 +804,7 @@ actor SurrealClientCore {
         session: SessionID?,
         txn: UUID? = nil
     ) async throws -> Model? {
-        let query = SurrealQuery<[Model]>(sql: "DELETE type::record($\(Self.recordBinding));", bindings: [Self.recordBinding: .recordID(recordID)])
+        let query = SurrealQuery<[Model]>(sql: "DELETE type::record($\(Self.recordBinding)) RETURN BEFORE;", bindings: [Self.recordBinding: .recordID(recordID)])
         return try await rows(query, session: session, txn: txn).first
     }
 

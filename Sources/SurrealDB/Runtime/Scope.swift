@@ -215,7 +215,8 @@ extension SurrealScoped {
         try await scope.core.relate(from: from, edge: edge, to: to, content: content, as: type, session: scope.session, txn: scope.txn)
     }
 
-    /// Deletes every record matching `predicate`.
+    /// Deletes every record matching `predicate`, returning them as they
+    /// were.
     ///
     /// The predicate is required, so that leaving it out can't empty the
     /// table. Use ``deleteAll(_:)`` when that's what you want.
@@ -226,13 +227,15 @@ extension SurrealScoped {
         try await scope.core.delete(model, where: predicate, session: scope.session, txn: scope.txn)
     }
 
-    /// Deletes every record in the table.
+    /// Deletes every record in the table, returning them as they were.
     public func deleteAll<Model: SurrealModel & Decodable & Sendable>(
         _ model: Model.Type
     ) async throws -> [Model] {
         try await scope.core.delete(model, where: nil, session: scope.session, txn: scope.txn)
     }
 
+    /// Deletes the record, returning it as it was, or `nil` if there was
+    /// none.
     public func delete<Model: SurrealModel & Decodable & Sendable>(
         recordID: SurrealRecordID,
         as model: Model.Type
