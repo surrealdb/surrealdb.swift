@@ -754,6 +754,10 @@ enum CBORSurrealCodec {
         case .object(let fields):
             try fields.values.forEach(checkEncodable)
         case .recordID(let id):
+            // The server refuses any other key, and 3.3 never answers it.
+            guard isRecordIDKey(id.id) else {
+                throw EncodingError.invalidValue(value, .init(codingPath: [], debugDescription: "A record id's key must be an integer, string, UUID, array, object or a range of these, not \(id.id.kindName)."))
+            }
             try checkEncodable(id.id)
         case .range(let range):
             for bound in [range.begin, range.end] {
@@ -762,6 +766,25 @@ enum CBORSurrealCodec {
             }
         default:
             break
+        }
+    }
+
+    /// Whether the server reads `key` as a record id's key.
+    private static func isRecordIDKey(_ key: SurrealValue) -> Bool {
+        switch key {
+        case .int, .string, .uuid, .array, .object:
+            return true
+        case .sized(let number):
+            return number.integer(as: Int64.self) != nil
+        case .range(let range):
+            return [range.begin, range.end].allSatisfy { bound in
+                switch bound {
+                case .included(let value), .excluded(let value): return isRecordIDKey(value)
+                case .unbounded: return true
+                }
+            }
+        default:
+            return false
         }
     }
 
