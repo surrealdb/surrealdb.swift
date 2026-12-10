@@ -352,20 +352,21 @@ public indirect enum SurrealValue: Sendable, Hashable, Codable {
         switch jsonObject {
         case is NSNull:
             self = .null
-        case let value as Bool:
-            self = .bool(value)
-        case let value as Int:
-            self = .int(Int64(value))
-        case let value as Int64:
-            self = .int(value)
-        case let value as UInt64:
-            if value <= UInt64(Int64.max) {
-                self = .int(Int64(value))
+        case let number as NSNumber:
+            // Numbers and Bools both arrive as NSNumber, which casts to Bool
+            // whenever it's 0 or 1, so tell them apart by its type.
+            if CFGetTypeID(number) == CFBooleanGetTypeID() {
+                self = .bool(number.boolValue)
             } else {
-                self = .double(Double(value))
+                switch String(cString: number.objCType) {
+                case "f", "d":
+                    self = .double(number.doubleValue)
+                case "Q" where number.uint64Value > UInt64(Int64.max):
+                    self = .double(number.doubleValue)
+                default:
+                    self = .int(number.int64Value)
+                }
             }
-        case let value as Double:
-            self = .double(value)
         case let value as String:
             self = .string(value)
         case let value as [Any]:
