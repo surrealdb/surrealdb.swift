@@ -216,3 +216,14 @@ func valueCoding_outOfRangeDatetimesFailToEncode() throws {
     let ordinary = Date(timeIntervalSince1970: 1_700_000_000.25)
     _ = try CBORSurrealCodec.encode(RPCRequest(id: "1", method: "query", params: [.datetime(ordinary)], session: nil, txn: nil))
 }
+
+@Test
+func valueCoding_decodesABigDecimalIntoDecimal() throws {
+    #expect(try SurrealValue.bigDecimal("1.50").decode(Decimal.self) == Decimal(string: "1.5"))
+    #expect(try SurrealValue.bigDecimal("-2e40").decode(Decimal.self) == Decimal(sign: .minus, exponent: 40, significand: 2))
+    let nines = String(repeating: "9", count: 38)
+    #expect(try SurrealValue.bigDecimal("0.00" + nines + "000").decode(Decimal.self) == Decimal(string: "0.00" + nines))
+    // Decimal would drop a 39th digit, and can't hold the exponent.
+    #expect(throws: DecodingError.self) { try SurrealValue.bigDecimal(nines + "1").decode(Decimal.self) }
+    #expect(throws: DecodingError.self) { try SurrealValue.bigDecimal("1e200").decode(Decimal.self) }
+}

@@ -269,9 +269,21 @@ struct SurrealValueDecoder: Decoder {
         }
     }
 
+    /// The digits of a number's text from its first nonzero one to its
+    /// last, the exponent left out.
+    private static func significantDigits(_ text: String) -> Int {
+        let digits = text.prefix { $0 != "e" && $0 != "E" }.filter { $0.isASCII && $0.isNumber }
+        return digits.drop { $0 == "0" }.reversed().drop { $0 == "0" }.count
+    }
+
     private static func unboxDecimal(_ value: SurrealValue, _ codingPath: [any CodingKey]) throws -> Decimal {
         switch value {
-        case .decimal(let text), .string(let text):
+        case .decimal(let text), .bigDecimal(let text), .string(let text):
+            // Past 38 significant digits, Decimal(string:) drops the rest
+            // without a word.
+            guard significantDigits(text) <= 38 else {
+                throw DecodingError.dataCorrupted(.init(codingPath: codingPath, debugDescription: "\(text) has more digits than a Decimal holds."))
+            }
             // Decimal(string:) accepts a numeric prefix ("12.5oops" is 12.5),
             // so check the whole text first.
             if SurrealValue.isDecimalText(text),
