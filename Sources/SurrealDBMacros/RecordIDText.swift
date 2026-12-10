@@ -174,6 +174,10 @@ struct RecordIDText {
             offset += 1
             guard let uuid = UUID(uuidString: try quoted()) else { throw failure }
             return .uuid(uuid)
+        case "d" where offset + 1 < scalars.count && (scalars[offset + 1] == "'" || scalars[offset + 1] == "\""):
+            offset += 1
+            guard let date = SurrealValue.parseISO8601(try quoted()) else { throw failure }
+            return .datetime(date)
         case "-", "0"..."9":
             return try negativeOrNumber()
         default:

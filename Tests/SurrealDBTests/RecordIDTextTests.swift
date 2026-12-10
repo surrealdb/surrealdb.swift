@@ -3,6 +3,12 @@ import PotentCBOR
 import Testing
 @testable import SurrealDB
 
+private struct Reading: SurrealModel, Codable, Sendable {
+    static let surrealTable = "reading"
+    var id: SurrealRecordID?
+    var n: Int
+}
+
 private struct Escaped: SurrealModel, Codable, Sendable {
     static let surrealTable = "escaped"
     var id: SurrealRecordID?
@@ -54,4 +60,31 @@ func integration_recordIDsWithEscapedKeysRoundTripOverJSON() async throws {
     }
     let after = try await client.queryRaw("SELECT VALUE n FROM escaped;")
     #expect(after.first?.result == .array(Array(repeating: .int(2), count: keys.count)))
+}
+
+@Test
+func recordID_readsDatetimesInArrayKeys() {
+    let id = SurrealRecordID(parsing: "t:['a', d'2023-11-14T22:13:20.123456Z']")
+    #expect(id == SurrealRecordID(table: "t", id: .array([.string("a"), .datetime(Date(timeIntervalSince1970: 1_700_000_000.123456))])))
+    #expect(SurrealRecordID(parsing: "t:[d'2023-02-30T00:00:00Z']") == nil)
+}
+
+@Test
+func integration_datetimeKeysAddressTheirRecordOverJSON() async throws {
+    guard IntegrationEnv.enabled else { return }
+
+    let client = try SurrealClient(endpoint: httpEndpoint(), wireProtocol: .json)
+    try await client.connect()
+    defer { Task { await client.close() } }
+    try await authenticateIfNeeded(client)
+    try await client.use(namespace: IntegrationEnv.namespace, database: "t_" + UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: ""))
+
+    let id = SurrealRecordID(table: "reading", id: .array([.string("sensor"), .datetime(Date(timeIntervalSince1970: 1_700_000_000.123456))]))
+    let created = try await client.create(recordID: id, content: Reading(id: nil, n: 1))
+    #expect(created?.id?.rawValue == id.rawValue)
+    #expect(try await client.select(recordID: id, as: Reading.self)?.n == 1)
+    let upserted = try await client.upsert(recordID: id, content: Reading(id: nil, n: 2))
+    #expect(upserted?.id?.rawValue == id.rawValue)
+    let rows = try await client.queryRaw("SELECT VALUE n FROM reading;")
+    #expect(rows.first?.result == .array([.int(2)]))
 }

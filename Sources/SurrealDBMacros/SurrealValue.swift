@@ -20,7 +20,7 @@ public struct SurrealRecordID: Sendable, Hashable, Codable {
     /// JSON (`person:alice`, ``person:`a b` ``, `person:-5`, `person:u'…'`,
     /// `person:[1, 'x']`), decoding SurrealQL's escapes. `nil` for text that
     /// isn't one record id, and for a key holding a value other than a
-    /// string, number, boolean, NONE, NULL, uuid, array or object.
+    /// string, number, boolean, NONE, NULL, uuid, datetime, array or object.
     public init?(parsing text: String) {
         guard let id = RecordIDText.parse(text) else { return nil }
         self = id
