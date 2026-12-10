@@ -97,6 +97,8 @@ struct Article: Codable, Sendable {
 // Article.Fields.views   → SurrealField<Article, Int>
 ```
 
+A `nil` property is NONE: the record is written without the field, as a field defined `option<T>` expects. A field that holds NULL, such as one defined `TYPE datetime | null`, refuses NONE, so model it as a double optional: `var deleted: Date??` reads NULL as `.some(nil)` and writes it back as NULL, and reads a missing field as `nil`.
+
 If you prefer not to use the macro, conform to `SurrealModel` manually:
 
 ```swift

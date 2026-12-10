@@ -362,6 +362,15 @@ struct SurrealValueDecoder: Decoder {
             try SurrealValueDecoder.unbox(value(for: key), as: T.self, codingPath: codingPath + [key])
         }
 
+        /// NONE and a missing key are `nil`. So is NULL, except for a double
+        /// optional such as `Date??`, which reads it as `.some(nil)` and so
+        /// writes it back as NULL rather than NONE.
+        func decodeIfPresent<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T? {
+            guard let value = object[key.stringValue], value != .none else { return nil }
+            if value == .null, !(T.self is any OptionalType.Type) { return nil }
+            return try SurrealValueDecoder.unbox(value, as: T.self, codingPath: codingPath + [key])
+        }
+
         func nestedContainer<NestedKey: CodingKey>(keyedBy _: NestedKey.Type, forKey key: Key) throws -> KeyedDecodingContainer<NestedKey> {
             try SurrealValueDecoder(value: value(for: key), codingPath: codingPath + [key]).container(keyedBy: NestedKey.self)
         }
@@ -790,3 +799,7 @@ extension SurrealValue {
         ISO8601Formatters.shared.date(from: text)
     }
 }
+
+/// Lets the decoder tell a double optional, whose inner `nil` is NULL.
+private protocol OptionalType {}
+extension Optional: OptionalType {}
