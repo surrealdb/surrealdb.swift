@@ -423,7 +423,10 @@ enum CBORSurrealCodec {
             return .table(name)
         case tagRecordID:
             if case .utf8String(let raw) = value {
-                return .recordID(try RecordIDText.parse(raw))
+                guard let id = SurrealRecordID(parsing: raw) else {
+                    throw SurrealError.invalidResponse("Expected a record id in SurrealQL (tag 8).")
+                }
+                return .recordID(id)
             }
             if case .array(let items) = value,
                items.count == 2,

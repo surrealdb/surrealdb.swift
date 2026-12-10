@@ -104,12 +104,13 @@ func recordID_parsesTheServersTextForm() {
     // Typed keys keep their type, or aren't guessed at.
     let uuid = UUID()
     #expect(SurrealRecordID(parsing: "t:u'\(uuid.uuidString.lowercased())'") == SurrealRecordID(table: "t", id: .uuid(uuid)))
-    #expect(SurrealRecordID(parsing: "t:[1, 'a']") == nil)
-    #expect(SurrealRecordID(parsing: "t:{ a: 1 }") == nil)
+    #expect(SurrealRecordID(parsing: "t:[1, 'a']") == SurrealRecordID(table: "t", id: .array([.int(1), .string("a")])))
+    #expect(SurrealRecordID(parsing: "t:{ a: 1 }") == SurrealRecordID(table: "t", id: .object(["a": .int(1)])))
+    #expect(SurrealRecordID(parsing: "t:[1dec]") == nil)
     #expect(SurrealRecordID(parsing: "outer:person:alice") == nil)
     #expect(SurrealRecordID(parsing: "t:⟨a:b⟩") == SurrealRecordID(table: "t", id: .string("a:b")))
     // Round-trips what rawValue renders.
-    for id in [SurrealRecordID(table: "t", id: .string("a b")), SurrealRecordID(table: "t", id: .int(-5)), SurrealRecordID(table: "t", id: .string("007")), SurrealRecordID(table: "t", id: .uuid(uuid))] {
+    for id in [SurrealRecordID(table: "t", id: .string("a b")), SurrealRecordID(table: "t", id: .int(-5)), SurrealRecordID(table: "t", id: .string("007")), SurrealRecordID(table: "t", id: .uuid(uuid)), SurrealRecordID(table: "t", id: .string("a\nb`c\\")), SurrealRecordID(table: "t", id: .array([.int(1), .string("x")]))] {
         #expect(SurrealRecordID(parsing: id.rawValue) == id)
     }
 }
