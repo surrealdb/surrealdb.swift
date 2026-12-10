@@ -24,7 +24,10 @@ public protocol SurrealScoped: Sendable {
 }
 
 extension SurrealScoped {
-    /// Runs `query` and decodes its results as `T`. A failing statement
+    /// Runs `query` and decodes the result of each statement as `T`, one per
+    /// statement in order: the records of a `SELECT` are one `[Model]`, and
+    /// a statement that returns nothing is `NONE`, so `T` must accept it
+    /// (an optional, or `SurrealValue`). A failing statement
     /// throws the server's error as `SurrealError.serverError`; in a
     /// transaction, that of the statement that made it fail, not those the
     /// server then reports as not executed or cancelled.

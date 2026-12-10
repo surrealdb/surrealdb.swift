@@ -33,7 +33,7 @@ extension SurrealClientCore {
         session: SessionID?,
         txn: UUID?
     ) async throws -> [T] {
-        try await query(SurrealQuery<T>(sql: sql, bindings: bindings), session: session, txn: txn)
+        try await rows(SurrealQuery<[T]>(sql: sql, bindings: bindings), session: session, txn: txn)
     }
 
     func insert<Model: SurrealModel & Codable & Sendable>(

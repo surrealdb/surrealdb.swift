@@ -214,6 +214,9 @@ public func <= <Model, Value: Encodable & Sendable>(lhs: SurrealField<Model, Val
     binaryPredicate(lhs, "<=", rhs)
 }
 
+/// A query and its bindings. `Result` is what each of its statements
+/// returns, such as `[Person]` for a `SELECT`: `query(_:)` decodes one per
+/// statement.
 public struct SurrealQuery<Result: Decodable & Sendable>: Sendable {
     public let sql: String
     public let bindings: [String: SurrealValue]
@@ -241,7 +244,7 @@ public enum SurrealDSL {
         limit: Int? = nil,
         start: Int? = nil,
         bindings: [String: SurrealValue] = [:]
-    ) -> SurrealQuery<Model> {
+    ) -> SurrealQuery<[Model]> {
         var sql = "SELECT * FROM \(SurrealQL.escapeIdent(model.surrealTable))"
         let (whereRaw, allBindings) = resolve(bindings, predicate)
         if let whereRaw {
@@ -260,7 +263,7 @@ public enum SurrealDSL {
         _ model: Model.Type,
         contentBinding: String = "content",
         bindings: [String: SurrealValue] = [:]
-    ) -> SurrealQuery<Model> {
+    ) -> SurrealQuery<[Model]> {
         .init(
             sql: "CREATE \(SurrealQL.escapeIdent(model.surrealTable)) CONTENT $\(contentBinding);",
             bindings: bindings
@@ -272,7 +275,7 @@ public enum SurrealDSL {
         where predicate: SurrealPredicate? = nil,
         contentBinding: String = "content",
         bindings: [String: SurrealValue] = [:]
-    ) -> SurrealQuery<Model> {
+    ) -> SurrealQuery<[Model]> {
         var sql = "UPDATE \(SurrealQL.escapeIdent(model.surrealTable)) CONTENT $\(contentBinding)"
         let (whereRaw, allBindings) = resolve(bindings, predicate)
         if let whereRaw {
@@ -286,7 +289,7 @@ public enum SurrealDSL {
         where predicate: SurrealPredicate? = nil,
         contentBinding: String = "content",
         bindings: [String: SurrealValue] = [:]
-    ) -> SurrealQuery<Model> {
+    ) -> SurrealQuery<[Model]> {
         var sql = "UPSERT \(SurrealQL.escapeIdent(model.surrealTable)) CONTENT $\(contentBinding)"
         let (whereRaw, allBindings) = resolve(bindings, predicate)
         if let whereRaw {
@@ -299,7 +302,7 @@ public enum SurrealDSL {
         _ model: Model.Type,
         where predicate: SurrealPredicate? = nil,
         bindings: [String: SurrealValue] = [:]
-    ) -> SurrealQuery<Model> {
+    ) -> SurrealQuery<[Model]> {
         var sql = "DELETE \(SurrealQL.escapeIdent(model.surrealTable))"
         let (whereRaw, allBindings) = resolve(bindings, predicate)
         if let whereRaw {

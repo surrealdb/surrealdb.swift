@@ -70,8 +70,8 @@ func integration_fileRefsRoundTripThroughTheServer() async throws {
 
         // And comes back as one, in a typed record.
         _ = try await client.queryRaw("CREATE doc:1 CONTENT $d;", bindings: ["d": try .fromEncodable(Document(name: "hello", file: file))])
-        let stored = try await client.query(SurrealQuery<Document>(sql: "SELECT name, file FROM doc:1;", bindings: [:]))
-        #expect(stored == [Document(name: "hello", file: file)])
+        let stored = try await client.query(SurrealQuery<[Document]>(sql: "SELECT name, file FROM doc:1;", bindings: [:]))
+        #expect(stored == [[Document(name: "hello", file: file)]])
     }
 }
 

@@ -586,8 +586,10 @@ let upsertQuery  = #upsert(Person.self)
 let deleteQuery  = #delete(Person.self, where: Person.Fields.age < 18)
 let liveQuery    = #live(Person.self)
 
-let people = try await client.query(selectQuery)
+let people = try await client.query(selectQuery)[0]
 ```
+
+`query(_:)` returns one result per statement, in order, so the records of a single `SELECT` are its first result. The macros build a `SurrealQuery<[Person]>`: each statement returns an array of records.
 
 `#create`, `#update` and `#upsert` write the record from the `$content` parameter, or the name given as `contentBinding:`, which you bind when you send the query.
 
@@ -604,14 +606,14 @@ let query = SurrealDSL.select(
     limit: 50,
     start: 0
 )
-let people = try await client.query(query)
+let people = try await client.query(query)[0]
 
 let createQuery = SurrealDSL.create(
     Person.self,
     contentBinding: "content",
     bindings: ["content": try .fromEncodable(newPerson)]
 )
-let created = try await client.query(createQuery)
+let created = try await client.query(createQuery)[0]
 ```
 
 ---

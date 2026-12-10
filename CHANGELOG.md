@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Changed
+- `query(_:)` returns one result per statement, in order, as the JS SDK does, rather than the records of every statement in one array with `NONE` and `NULL` results left out. `SurrealDSL` and the `#select`, `#create`, `#update`, `#upsert` and `#delete` macros build a `SurrealQuery<[Model]>`, so `try await client.query(#select(Person.self))[0]` is the records. The typed CRUD methods, such as `select(_:where:)`, still return the records.
 - CI runs every integration test against a version matrix: SurrealDB 3.3.4 and 4.0.2 (pinned) and the nightly build. `scripts/test-integration.sh` takes the server binary from `SURREALDB_BIN`.
 - The README's installation snippet now points at the current release.
 - Over WebSocket, `set(_:value:)` and `unset(_:)` now define and remove the parameter on the server (`let`/`unset`), so SurrealQL the server evaluates on its own, such as functions and permission clauses, sees it. Variables are re-defined after a reconnect and copied into forked sessions. HTTP still sends them with each query.

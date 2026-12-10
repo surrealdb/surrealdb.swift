@@ -32,3 +32,23 @@ func integration_typedQueriesThrowTheFailingStatementsError() async throws {
         }
     }
 }
+
+@Test
+func integration_typedQueriesReturnOneResultPerStatement() async throws {
+    guard IntegrationEnv.enabled else { return }
+
+    for endpoint in integrationEndpoints {
+        let client = try await integrationClient(endpoint)
+        defer { Task { await client.close() } }
+
+        let values = try await client.query(SurrealQuery<SurrealValue>(sql: "RETURN [1, 2]; RETURN 3; RETURN NONE; RETURN [[4]];"))
+        let expected: [SurrealValue] = [.array([.int(1), .int(2)]), .int(3), .none, .array([.array([.int(4)])])]
+        #expect(values == expected, "\(endpoint)")
+        #expect(try await client.query(SurrealQuery<Int?>(sql: "RETURN NONE; RETURN 1;")) == [nil, 1], "\(endpoint)")
+
+        let table = "tq_" + UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+        let rows = try await client.query(SurrealQuery<[SurrealValue]>(sql: "CREATE \(table):1; CREATE \(table):2; SELECT VALUE id FROM \(table) ORDER BY id;"))
+        #expect(rows.count == 3, "\(endpoint)")
+        #expect(rows.last == [.recordID(SurrealRecordID(table: table, id: .int(1))), .recordID(SurrealRecordID(table: table, id: .int(2)))], "\(endpoint)")
+    }
+}

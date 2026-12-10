@@ -675,6 +675,11 @@ actor SurrealClientCore {
         return try decodeQueryResults(results, as: T.self)
     }
 
+    /// The records a query of one statement returns.
+    func rows<Model: Decodable & Sendable>(_ query: SurrealQuery<[Model]>, session: SessionID?, txn: UUID?) async throws -> [Model] {
+        try await self.query(query, session: session, txn: txn).first ?? []
+    }
+
     func select<Model: SurrealModel & Decodable & Sendable>(
         _ model: Model.Type,
         where predicate: SurrealPredicate?,
@@ -684,13 +689,13 @@ actor SurrealClientCore {
         txn: UUID? = nil
     ) async throws -> [Model] {
         let query = SurrealDSL.select(model, where: predicate, limit: limit, start: start)
-        return try await self.query(query, session: session, txn: txn)
+        return try await rows(query, session: session, txn: txn)
     }
 
     func create<Model: SurrealModel & Codable & Sendable>(_ value: Model, session: SessionID?, txn: UUID? = nil) async throws -> [Model] {
         let content = try SurrealValue.fromEncodable(value)
         let query = SurrealDSL.create(Model.self, bindings: ["content": content])
-        return try await self.query(query, session: session, txn: txn)
+        return try await rows(query, session: session, txn: txn)
     }
 
     /// Record ids are always sent as bound values, never spliced into the
@@ -703,8 +708,8 @@ actor SurrealClientCore {
         session: SessionID?,
         txn: UUID? = nil
     ) async throws -> Model? {
-        let query = SurrealQuery<Model>(sql: "SELECT * FROM type::record($\(Self.recordBinding));", bindings: [Self.recordBinding: .recordID(recordID)])
-        return try await self.query(query, session: session, txn: txn).first
+        let query = SurrealQuery<[Model]>(sql: "SELECT * FROM type::record($\(Self.recordBinding));", bindings: [Self.recordBinding: .recordID(recordID)])
+        return try await rows(query, session: session, txn: txn).first
     }
 
     func create<Model: SurrealModel & Codable & Sendable>(
@@ -714,11 +719,11 @@ actor SurrealClientCore {
         txn: UUID? = nil
     ) async throws -> Model? {
         let payload = try SurrealValue.fromEncodable(content)
-        let query = SurrealQuery<Model>(
+        let query = SurrealQuery<[Model]>(
             sql: "CREATE type::record($\(Self.recordBinding)) CONTENT $content;",
             bindings: [Self.recordBinding: .recordID(recordID), "content": payload]
         )
-        return try await self.query(query, session: session, txn: txn).first
+        return try await rows(query, session: session, txn: txn).first
     }
 
     func update<Model: SurrealModel & Codable & Sendable>(
@@ -730,7 +735,7 @@ actor SurrealClientCore {
     ) async throws -> [Model] {
         let payload = try SurrealValue.fromEncodable(content)
         let query = SurrealDSL.update(model, where: predicate, bindings: ["content": payload])
-        return try await self.query(query, session: session, txn: txn)
+        return try await rows(query, session: session, txn: txn)
     }
 
     func upsert<Model: SurrealModel & Codable & Sendable>(
@@ -744,7 +749,7 @@ actor SurrealClientCore {
         // A table-wide UPSERT with no WHERE inserts one new record rather
         // than touching the existing ones; `WHERE true` updates them all.
         let query = SurrealDSL.upsert(model, where: predicate ?? SurrealPredicate(raw: "true"), bindings: ["content": payload])
-        return try await self.query(query, session: session, txn: txn)
+        return try await rows(query, session: session, txn: txn)
     }
 
     func delete<Model: SurrealModel & Decodable & Sendable>(
@@ -754,7 +759,7 @@ actor SurrealClientCore {
         txn: UUID? = nil
     ) async throws -> [Model] {
         let query = SurrealDSL.delete(model, where: predicate)
-        return try await self.query(query, session: session, txn: txn)
+        return try await rows(query, session: session, txn: txn)
     }
 
     func update<Model: SurrealModel & Codable & Sendable>(
@@ -764,11 +769,11 @@ actor SurrealClientCore {
         txn: UUID? = nil
     ) async throws -> Model? {
         let payload = try SurrealValue.fromEncodable(content)
-        let query = SurrealQuery<Model>(
+        let query = SurrealQuery<[Model]>(
             sql: "UPDATE type::record($\(Self.recordBinding)) CONTENT $content;",
             bindings: [Self.recordBinding: .recordID(recordID), "content": payload]
         )
-        return try await self.query(query, session: session, txn: txn).first
+        return try await rows(query, session: session, txn: txn).first
     }
 
     func upsert<Model: SurrealModel & Codable & Sendable>(
@@ -778,11 +783,11 @@ actor SurrealClientCore {
         txn: UUID? = nil
     ) async throws -> Model? {
         let payload = try SurrealValue.fromEncodable(content)
-        let query = SurrealQuery<Model>(
+        let query = SurrealQuery<[Model]>(
             sql: "UPSERT type::record($\(Self.recordBinding)) CONTENT $content;",
             bindings: [Self.recordBinding: .recordID(recordID), "content": payload]
         )
-        return try await self.query(query, session: session, txn: txn).first
+        return try await rows(query, session: session, txn: txn).first
     }
 
     func delete<Model: SurrealModel & Decodable & Sendable>(
@@ -791,8 +796,8 @@ actor SurrealClientCore {
         session: SessionID?,
         txn: UUID? = nil
     ) async throws -> Model? {
-        let query = SurrealQuery<Model>(sql: "DELETE type::record($\(Self.recordBinding));", bindings: [Self.recordBinding: .recordID(recordID)])
-        return try await self.query(query, session: session, txn: txn).first
+        let query = SurrealQuery<[Model]>(sql: "DELETE type::record($\(Self.recordBinding));", bindings: [Self.recordBinding: .recordID(recordID)])
+        return try await rows(query, session: session, txn: txn).first
     }
 
     /// Opens an interactive transaction (`begin`) and returns its id.
@@ -944,20 +949,7 @@ actor SurrealClientCore {
         if let cause = Self.rootCause(of: results) {
             throw cause
         }
-        var decoded: [T] = []
-        for row in results {
-            switch row.result {
-            case .array(let array):
-                for element in array {
-                    decoded.append(try element.decode(T.self))
-                }
-            case .null, .none:
-                continue
-            default:
-                decoded.append(try row.result.decode(T.self))
-            }
-        }
-        return decoded
+        return try results.map { try $0.result.decode(T.self) }
     }
 }
 
