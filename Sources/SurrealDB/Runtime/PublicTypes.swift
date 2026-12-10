@@ -149,6 +149,10 @@ public enum SignInCredentials: Sendable {
     case namespace(namespace: String, username: String, password: String)
     case database(namespace: String, database: String, username: String, password: String)
     case accessVariables(namespace: String? = nil, database: String? = nil, access: String, variables: [String: SurrealValue])
+    /// A bearer key for the access method `access`, defined on the root, on
+    /// `namespace`, or on `database` in `namespace`: give exactly the
+    /// level it's defined on. The selected namespace and database aren't
+    /// used.
     case accessBearer(namespace: String? = nil, database: String? = nil, access: String, key: String)
 
     func payload(using session: SessionContext) throws -> SurrealValue {
@@ -187,20 +191,20 @@ public enum SignInCredentials: Sendable {
             }
             return .object(payload)
         case let .accessBearer(namespace, database, access, key):
-            let ns = namespace ?? session.namespace
-            let db = database ?? session.database
-            if (namespace == nil && database != nil) || (db != nil && ns == nil) {
+            // Only what's given: the level of the access method, which the
+            // selected namespace and database don't tell.
+            if database != nil && namespace == nil {
                 throw SurrealError.invalidCredentials("Namespace is required whenever database is provided.")
             }
             var payload: [String: SurrealValue] = [
                 "ac": .string(access),
                 "key": .string(key),
             ]
-            if let ns {
-                payload["ns"] = .string(ns)
+            if let namespace {
+                payload["ns"] = .string(namespace)
             }
-            if let db {
-                payload["db"] = .string(db)
+            if let database {
+                payload["db"] = .string(database)
             }
             return .object(payload)
         }

@@ -1,0 +1,48 @@
+import Foundation
+import Testing
+@testable import SurrealDB
+
+@Test
+func signin_bearerSendsOnlyTheNamespaceAndDatabaseGiven() throws {
+    let selected = SessionContext(namespace: "ns", database: "db")
+    #expect(try SignInCredentials.accessBearer(access: "ac", key: "k").payload(using: selected)
+        == .object(["ac": .string("ac"), "key": .string("k")]))
+    #expect(try SignInCredentials.accessBearer(namespace: "n2", access: "ac", key: "k").payload(using: selected)
+        == .object(["ac": .string("ac"), "key": .string("k"), "ns": .string("n2")]))
+    #expect(throws: SurrealError.self) {
+        try SignInCredentials.accessBearer(database: "d", access: "ac", key: "k").payload(using: selected)
+    }
+}
+
+@Test
+func integration_aNamespaceBearerKeySignsInWithADatabaseSelected() async throws {
+    guard IntegrationEnv.enabled, !shouldSkipSignin() else { return }
+
+    let admin = try await integrationClient(wsEndpoint())
+    defer { Task { await admin.close() } }
+    let suffix = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+    let (access, user) = ("nb_\(suffix)", "nu_\(suffix)")
+    let rows = try await admin.queryRaw("""
+        DEFINE ACCESS \(access) ON NAMESPACE TYPE BEARER FOR USER DURATION FOR GRANT 1h, FOR TOKEN 1h, FOR SESSION 1h;
+        DEFINE USER \(user) ON NAMESPACE PASSWORD 'pw' ROLES VIEWER;
+        ACCESS \(access) ON NAMESPACE GRANT FOR USER \(user);
+        """)
+    defer { Task { _ = try? await admin.queryRaw("REMOVE ACCESS IF EXISTS \(access) ON NAMESPACE; REMOVE USER IF EXISTS \(user) ON NAMESPACE;") } }
+    guard case .object(let grant)? = rows.last?.result, case .object(let details)? = grant["grant"],
+          case .string(let key)? = details["key"] else {
+        Issue.record("Expected a bearer key, got \(rows.map(\.result))")
+        return
+    }
+
+    for endpoint in integrationEndpoints {
+        let client = try SurrealClient(endpoint: endpoint)
+        try await client.connect()
+        try await client.use(namespace: IntegrationEnv.namespace, database: IntegrationEnv.database)
+        _ = try await client.signin(.accessBearer(namespace: IntegrationEnv.namespace, access: access, key: key))
+        // 3.3 drops the database a WebSocket session had when it signs in
+        // at the namespace level.
+        try await client.use(namespace: IntegrationEnv.namespace, database: IntegrationEnv.database)
+        #expect(try await client.queryRaw("RETURN $token.ID;").first?.result == .string(user), "\(endpoint)")
+        await client.close()
+    }
+}
