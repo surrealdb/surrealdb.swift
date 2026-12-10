@@ -182,6 +182,8 @@ let json = try SurrealClient(
 )
 ```
 
+Over JSON the server reads a string that looks like a record id, a datetime or a UUID as that type, so a `String` such as `"note:hello"` or `"2024-01-01T00:00:00Z"` is stored as a record id or a datetime. Use CBOR where such strings must stay strings.
+
 The wire protocol controls both the HTTP `Content-Type` and the WebSocket sub-protocol negotiated during the handshake.
 
 #### `cbor.2` and sized numbers

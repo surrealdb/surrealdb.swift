@@ -13,7 +13,8 @@ public enum SurrealWireProtocol: Sendable, Hashable {
     /// JSON encoding. Compatible with any HTTP front-end; lossy for
     /// SurrealDB-specific types that don't have a JSON primitive (UUID,
     /// datetime, decimal, duration, record IDs, geometries are sent as
-    /// strings/objects).
+    /// strings/objects). The server reads a string that looks like a record
+    /// id, a datetime or a UUID as that type.
     case json
 }
 
