@@ -12,6 +12,12 @@ actor SurrealClientCore {
     /// session is signed out on the server; its requests throw the refusal
     /// until it signs in or out again.
     private var refusedTokens: [SessionID?: RPCErrorObject] = [:]
+    /// Sign each session out when its token expires (the root session's
+    /// under `nil`).
+    private var expiryTimers: [SessionID?: Task<Void, Never>] = [:]
+    /// Requests on their way that set a session's token: signin, signup,
+    /// authenticate and refresh.
+    private var signInsInFlight: [SessionID?: Int] = [:]
     private var reconnectReplayTask: Task<Void, Never>?
     private var activeReplay: Task<Void, Never>?
     /// The connection the sessions were last sent to. Requests go to that
@@ -87,6 +93,7 @@ actor SurrealClientCore {
                 // it's applied to the new connection.
                 try await apply(session: nil, context: rootSession)
             }
+            scheduleExpiry(of: rootSession.accessToken, session: nil)
         } catch {
             await engine.close()
             status.send(.disconnected)
@@ -157,6 +164,8 @@ actor SurrealClientCore {
         rootSession = initialSession
         sessions = [:]
         refusedTokens = [:]
+        for timer in expiryTimers.values { timer.cancel() }
+        expiryTimers = [:]
         await engine.close()
         status.send(.disconnected)
     }
@@ -241,6 +250,7 @@ actor SurrealClientCore {
         _ = try await rpc("detach", session: id, anonymous: true)
         sessions.removeValue(forKey: id)
         refusedTokens[id] = nil
+        expiryTimers.removeValue(forKey: id)?.cancel()
     }
 
     func listSessions() async throws -> [SessionID] {
@@ -387,6 +397,8 @@ actor SurrealClientCore {
     func signin(_ credentials: SignInCredentials, session: SessionID?) async throws -> AuthTokens {
         let context = try sessionContext(for: session)
         let payload = try credentials.payload(using: context)
+        signInStarted(session)
+        defer { signInEnded(session) }
         let response = try await rpc("signin", params: [payload], session: session, anonymous: true)
 
         let tokens = try parseAuthTokens(response)
@@ -397,6 +409,8 @@ actor SurrealClientCore {
     func signup(_ credentials: SignUpCredentials, session: SessionID?) async throws -> AuthTokens {
         let context = try sessionContext(for: session)
         let payload = try credentials.payload(using: context)
+        signInStarted(session)
+        defer { signInEnded(session) }
         let response = try await rpc("signup", params: [payload], session: session, anonymous: true)
 
         let tokens = try parseAuthTokens(response)
@@ -407,14 +421,20 @@ actor SurrealClientCore {
     // signin, signup and authenticate replace the stored token, so they're
     // sent without it: over HTTP a stale one gets the request refused.
     func authenticate(_ token: String, session: SessionID?) async throws {
+        signInStarted(session)
+        defer { signInEnded(session) }
         _ = try await rpc("authenticate", params: [.string(token)], session: session, anonymous: true)
         setAccessToken(token, session: session)
     }
 
     func invalidate(session: SessionID?) async throws {
+        _ = try sessionContext(for: session)
         // Signing out is one of the answers to a refused token.
         refusedTokens[session] = nil
-        _ = try await rpc("invalidate", session: session)
+        // Over HTTP the token goes with each request: forgetting it is enough.
+        if serverKeepsState {
+            _ = try await rpc("invalidate", session: session)
+        }
         setAccessToken(nil, session: session)
     }
 
@@ -423,6 +443,51 @@ actor SurrealClientCore {
     private func setAccessToken(_ token: String?, session: SessionID?) {
         setSessionContext(for: session) { $0.accessToken = token }
         refusedTokens[session] = nil
+        scheduleExpiry(of: token, session: session)
+    }
+
+    /// Signs the session out once `token` expires. Past its expiry the
+    /// server keeps a WebSocket session signed in, and refuses every request
+    /// that carries it over HTTP.
+    private func scheduleExpiry(of token: String?, session: SessionID?) {
+        expiryTimers.removeValue(forKey: session)?.cancel()
+        guard let token, let expiry = AuthTokens(access: token).accessExpiry else { return }
+        expiryTimers[session] = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: expiry.timeIntervalSinceNow.sleepNanoseconds)
+            guard !Task.isCancelled else { return }
+            await self?.expire(token, session: session)
+        }
+    }
+
+    /// The server applies requests in the order they arrive, so an expiry's
+    /// invalidate sent after a sign-in would sign out the token that sign-in
+    /// sets. While one is on its way, the expiry waits for it to end.
+    private func signInStarted(_ session: SessionID?) {
+        signInsInFlight[session, default: 0] += 1
+    }
+
+    /// Re-arms the expiry of the token the session now holds: the new one,
+    /// or after a failure the old one, which may have expired meanwhile.
+    private func signInEnded(_ session: SessionID?) {
+        signInsInFlight[session, default: 1] -= 1
+        guard signInsInFlight[session] == 0 else { return }
+        signInsInFlight[session] = nil
+        // Expiry timers run while connected: close() stops them all.
+        guard isConnected else { return }
+        scheduleExpiry(of: (try? sessionContext(for: session))?.accessToken, session: session)
+    }
+
+    private func expire(_ token: String, session: SessionID?) async {
+        guard signInsInFlight[session] == nil,
+              (try? sessionContext(for: session))?.accessToken == token
+        else { return }
+        expiryTimers[session] = nil
+        // Forgotten first, so that nothing sent from here on carries it, and
+        // signed out even if the server can't be told now.
+        setSessionContext(for: session) { $0.accessToken = nil }
+        if serverKeepsState {
+            _ = try? await rpc("invalidate", session: session)
+        }
     }
 
     /// Defines `$name` on the server for this session (`let`). The value is
@@ -496,6 +561,8 @@ actor SurrealClientCore {
         // Over HTTP the stored access token goes out as a Bearer header, and
         // the server rejects an expired one before reading the body. Leave it
         // off this request without forgetting it, in case refresh fails.
+        signInStarted(session)
+        defer { signInEnded(session) }
         let response = try await rpc("refresh", params: [tokens.surrealValue], session: session, anonymous: true)
         let refreshed = try parseAuthTokens(response)
         setAccessToken(refreshed.access, session: session)
