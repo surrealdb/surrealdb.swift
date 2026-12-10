@@ -650,6 +650,8 @@ for await event in stream {
 
 To stop listening, cancel the task iterating the stream, or let go of every reference to the stream: either ends it, and the SDK then kills the live query on the server. `break` on its own isn't enough while something still holds the stream. You can also kill it yourself with `client.kill(liveQueryID: event.queryID)`.
 
+Like any `AsyncStream`, the stream hands each event to one iterator. Iterate it from one task: two tasks iterating the same stream would each get only some of the events. To handle the events in several places, iterate once and pass each event on.
+
 If the WebSocket drops and reconnects, the client re-issues every live query it started with `live(_:)` and keeps the same stream going. Notifications sent while the connection was down are lost, and the server gives the re-issued query a new id, so `event.queryID` changes. If the reconnect fails for good, the streams finish.
 
 A stream also finishes, without a `.killed` event, when a notification arrives that the SDK can't decode, such as one for a record holding a kind of value added by a server newer than the SDK. Nothing is delivered in that record's place, the live query is killed on the server, and the connection and its other streams carry on.

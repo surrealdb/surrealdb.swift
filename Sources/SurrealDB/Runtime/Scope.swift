@@ -422,6 +422,9 @@ extension SurrealSessionScoped {
     /// Opens a live query stream in this session. Throws
     /// `SurrealError.unsupportedFeature` when the client was created with an
     /// HTTP endpoint.
+    ///
+    /// The stream hands each event to one iterator: iterate it from one
+    /// task, and pass the events on to anything else that needs them.
     public func live<T: Decodable & Sendable>(_ query: LiveQuery<T>) async throws -> AsyncStream<LiveEvent<T>> {
         try await scope.core.live(query, session: scope.session)
     }
