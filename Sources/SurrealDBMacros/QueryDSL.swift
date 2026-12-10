@@ -163,7 +163,7 @@ private func binaryPredicate<Model, Value: Encodable & Sendable>(
     _ op: String,
     _ rhs: SurrealBinding<Value>
 ) -> SurrealPredicate {
-    .init(raw: "\(SurrealQL.escapeFieldPath(lhs.name)) \(op) $\(rhs.name)")
+    .init(raw: "\(SurrealQL.escapeFieldPath(lhs.name)) \(op) \(SurrealQL.parameter(rhs.name))")
 }
 
 public func == <Model, Value: SurrealPredicateValue>(lhs: SurrealField<Model, Value>, rhs: Value) -> SurrealPredicate {
@@ -265,7 +265,7 @@ public enum SurrealDSL {
         bindings: [String: SurrealValue] = [:]
     ) -> SurrealQuery<[Model]> {
         .init(
-            sql: "CREATE \(SurrealQL.escapeIdent(model.surrealTable)) CONTENT $\(contentBinding);",
+            sql: "CREATE \(SurrealQL.escapeIdent(model.surrealTable)) CONTENT \(SurrealQL.parameter(contentBinding));",
             bindings: bindings
         )
     }
@@ -276,7 +276,7 @@ public enum SurrealDSL {
         contentBinding: String = "content",
         bindings: [String: SurrealValue] = [:]
     ) -> SurrealQuery<[Model]> {
-        var sql = "UPDATE \(SurrealQL.escapeIdent(model.surrealTable)) CONTENT $\(contentBinding)"
+        var sql = "UPDATE \(SurrealQL.escapeIdent(model.surrealTable)) CONTENT \(SurrealQL.parameter(contentBinding))"
         let (whereRaw, allBindings) = resolve(bindings, predicate)
         if let whereRaw {
             sql += " WHERE \(whereRaw)"
@@ -290,7 +290,7 @@ public enum SurrealDSL {
         contentBinding: String = "content",
         bindings: [String: SurrealValue] = [:]
     ) -> SurrealQuery<[Model]> {
-        var sql = "UPSERT \(SurrealQL.escapeIdent(model.surrealTable)) CONTENT $\(contentBinding)"
+        var sql = "UPSERT \(SurrealQL.escapeIdent(model.surrealTable)) CONTENT \(SurrealQL.parameter(contentBinding))"
         let (whereRaw, allBindings) = resolve(bindings, predicate)
         if let whereRaw {
             sql += " WHERE \(whereRaw)"

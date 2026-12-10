@@ -128,3 +128,26 @@ func integration_rangesOnAKeywordTableOverEveryCodec() async throws {
         #expect(try await client.select(range: range, as: Nick.self).count == 1, "\(wire)")
     }
 }
+
+@Test
+func integration_bindingNamesCannotInject() async throws {
+    guard IntegrationEnv.enabled else { return }
+
+    for endpoint in integrationEndpoints {
+        let client = try await integrationClient(endpoint)
+        defer { Task { await client.close() } }
+        _ = try await client.create(Victim(id: nil, name: "keep me"))
+
+        let content = "c; DELETE victim; --"
+        let created = try await client.query(SurrealDSL.create(Victim.self, contentBinding: content, bindings: [content: .object(["name": .string("new")])]))
+        #expect(created.first?.map(\.name) == ["new"], "\(endpoint)")
+        let name = "n; DELETE victim; --"
+        let matched = try await client.query(SurrealDSL.select(
+            Victim.self,
+            where: SurrealField<Victim, String>("name") == bind(name, as: String.self),
+            bindings: [name: .string("keep me")]
+        ))
+        #expect(matched.first?.map(\.name) == ["keep me"], "\(endpoint)")
+        #expect(Set(try await client.select(Victim.self).map(\.name)) == ["keep me", "new"], "\(endpoint)")
+    }
+}

@@ -199,3 +199,16 @@ func injection_transactionRenameLeavesStringLiteralsAlone() {
     #expect(bindings.count == 2)
     #expect(!sql.contains("$x_tx1'"))
 }
+
+@Test
+func injection_bindingNamesAreWrittenAsParameters() {
+    let content = "c; DELETE person; --"
+    #expect(SurrealDSL.create(PlainModel.self, contentBinding: content).sql == "CREATE `person` CONTENT $`c; DELETE person; --`;")
+    #expect(SurrealDSL.update(PlainModel.self, contentBinding: "a`b").sql == "UPDATE `person` CONTENT $`a\\`b`;")
+    #expect(SurrealDSL.upsert(PlainModel.self).sql == "UPSERT `person` CONTENT $content;")
+    let predicate = SurrealField<PlainModel, String>("name") == bind("n; DELETE person; --", as: String.self)
+    #expect(predicate.raw == "`name` = $`n; DELETE person; --`")
+    #expect(SurrealQL.typedParameter("a b", for: .uuid(UUID())) == "<uuid>$`a b`")
+    // Renaming and the JSON wire's inlining find the escaped spelling.
+    #expect(SurrealQL.renameParameter(content, to: "p", in: "RETURN $`c; DELETE person; --`, $c;") == "RETURN $p, $c;")
+}

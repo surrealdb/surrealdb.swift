@@ -103,15 +103,22 @@ public enum SurrealQL {
     /// can't carry at all, such as NONE or bytes, the client's JSON wire
     /// writes into the query as a literal.
     public static func typedParameter(_ name: String, for value: SurrealValue) -> String {
+        let name = parameter(name)
         switch value {
-        case .datetime: return "<datetime>$\(name)"
-        case .uuid: return "<uuid>$\(name)"
-        case .decimal: return "<decimal>$\(name)"
-        case .duration: return "<duration>$\(name)"
-        case .recordID: return "<record>$\(name)"
-        case .date, .time, .timestamp, .interval, .bigDecimal, .regex: return "<\(value.kindName)>$\(name)"
-        default: return "$\(name)"
+        case .datetime: return "<datetime>\(name)"
+        case .uuid: return "<uuid>\(name)"
+        case .decimal: return "<decimal>\(name)"
+        case .duration: return "<duration>\(name)"
+        case .recordID: return "<record>\(name)"
+        case .date, .time, .timestamp, .interval, .bigDecimal, .regex: return "<\(value.kindName)>\(name)"
+        default: return name
         }
+    }
+
+    /// `$name`, with the name escaped unless it's a plain identifier, so
+    /// that no name can end the parameter and go on as SurrealQL.
+    static func parameter(_ name: String) -> String {
+        "$" + (isPlainIdent(name) ? name : escapeIdent(name))
     }
 
     /// Replaces the parameter `$name` with `$newName` in SurrealQL text,
@@ -126,6 +133,8 @@ public enum SurrealQL {
     package static func replaceParameter(_ name: String, with replacement: String, in sql: String) -> String {
         let chars = Array(sql)
         let target = Array(name)
+        // The spelling `parameter(_:)` writes for a name that isn't plain.
+        let escaped = isPlainIdent(name) ? [] : Array(parameter(name))
         var out = ""
         var i = 0
         func isIdentChar(_ c: Character) -> Bool {
@@ -174,6 +183,9 @@ public enum SurrealQL {
                 copyThrough(["\n"])
             case "/" where next == "*":
                 copyThrough(["*", "/"])
+            case "$" where !escaped.isEmpty && chars[i..<min(i + escaped.count, chars.count)].elementsEqual(escaped):
+                out.append(replacement)
+                i += escaped.count
             case "$":
                 let start = i + 1
                 let end = start + target.count
