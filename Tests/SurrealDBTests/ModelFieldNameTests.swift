@@ -44,3 +44,20 @@ func macros_takeEveryArgument() {
     let deleted = #delete(MacroPerson.self, where: MacroPerson.Fields.age < 18)
     #expect(deleted.sql.contains("WHERE `age` < $_pv"))
 }
+
+@SurrealModel("caf\u{E9}\t")
+private struct EscapedTable: Codable, Sendable {
+    let name: String
+}
+
+@SurrealModel(#"raw\n"#)
+private struct RawTable: Codable, Sendable {
+    let name: String
+}
+
+@Test
+func model_tableNameIsTheStringTheLiteralStandsFor() {
+    #expect(EscapedTable.surrealTable == "caf\u{E9}\t")
+    #expect(EscapedTable.surrealTable.unicodeScalars.count == 5)
+    #expect(RawTable.surrealTable == #"raw\n"#)
+}

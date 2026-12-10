@@ -53,6 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `SurrealQL.escapeIdent(_:)`, `SurrealQL.escapeFieldPath(_:)` and `SurrealQL.quote(_:)` for callers writing their own SurrealQL.
 
 ### Fixed
+- `@SurrealModel` took its table name from the literal's source text, so an escape such as `\u{E9}` or `\t` became part of the name. The name is now the string the literal stands for, raw strings included.
 - A binding name passed to the query DSL (`contentBinding:`, `bind(_:as:)`) was written into the statement as `$name` unchecked, so a name with a space, `;` or other punctuation ended the parameter and the rest ran as SurrealQL. A name that isn't a plain identifier is now written escaped, as `$`name``.
 - Record access variables named `NS`, `DB` or `AC` chose the namespace, database or access method the user signed in to, since the server reads those names before `ns`, `db` and `ac`. A variable named any of these, in any case, is now refused with `invalidCredentials`.
 - Record access (`signin(.accessVariables)`, `signup(.accessRecord)`) took its namespace and database partly from the call and partly from the session, and sent the request without them when neither was given: variables named `ns` or `db` then chose the target, a namespace alone signed in at the namespace level, and a database given without a namespace threw even with one selected. Each is now the one given, or else the one selected, both are required, and they're written after the variables, as in the JavaScript SDK.

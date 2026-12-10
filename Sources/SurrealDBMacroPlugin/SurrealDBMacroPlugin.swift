@@ -38,14 +38,13 @@ public enum SurrealModelMacro: MemberMacro, ExtensionMacro {
     ) throws -> [DeclSyntax] {
         guard case .argumentList(let arguments) = node.arguments,
               let firstArgument = arguments.first,
-              let tableLiteral = firstArgument.expression.as(StringLiteralExprSyntax.self),
-              tableLiteral.segments.count == 1,
-              case .stringSegment(let segment)? = tableLiteral.segments.first
+              // The string the literal stands for, its escapes decoded; nil
+              // when it has an interpolation.
+              let tableName = firstArgument.expression.as(StringLiteralExprSyntax.self)?.representedLiteralValue
         else {
             throw SurrealMacroError.message("@SurrealModel requires a single static table string literal.")
         }
 
-        let tableName = segment.content.text
         let typeName = try declarationTypeName(declaration)
 
         let codingKeys = codingKeyNames(in: declaration)
