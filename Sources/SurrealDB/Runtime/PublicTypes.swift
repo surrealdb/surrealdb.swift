@@ -226,6 +226,11 @@ private func recordAccessPayload(
     guard let ns = namespace ?? session.namespace, let db = database ?? session.database else {
         throw SurrealError.invalidCredentials("Record access needs a namespace and a database: pass them, or select them with use().")
     }
+    // The server takes the target from these names, NS before ns, so a
+    // variable with one would choose it.
+    if let name = variables.keys.first(where: { ["ns", "db", "ac"].contains($0.lowercased()) }) {
+        throw SurrealError.invalidCredentials("A variable can't be named \(name): the server reads it as the namespace, database or access method.")
+    }
     var payload = variables
     payload["ac"] = .string(access)
     payload["ns"] = .string(ns)

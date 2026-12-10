@@ -63,7 +63,17 @@ func recordAccess_needsANamespaceAndDatabase() throws {
             try SignUpCredentials.accessRecord(access: "acc", variables: [:]).payload(using: session)
         }
     }
-    // The target goes after the variables, as JS sends it.
-    #expect(try SignInCredentials.accessVariables(access: "acc", variables: ["ns": .string("other")]).payload(using: selected)
-        == .object(["ac": .string("acc"), "ns": .string("ns"), "db": .string("db")]))
+}
+
+@Test
+func recordAccess_refusesVariablesNamedLikeTheTarget() throws {
+    let selected = SessionContext(namespace: "ns", database: "db")
+    for name in ["ns", "NS", "Db", "aC"] {
+        #expect(throws: SurrealError.self, "\(name)") {
+            try SignInCredentials.accessVariables(access: "acc", variables: [name: .string("other")]).payload(using: selected)
+        }
+        #expect(throws: SurrealError.self, "\(name)") {
+            try SignUpCredentials.accessRecord(access: "acc", variables: [name: .string("other")]).payload(using: selected)
+        }
+    }
 }
