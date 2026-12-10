@@ -24,6 +24,10 @@ public protocol SurrealScoped: Sendable {
 }
 
 extension SurrealScoped {
+    /// Runs `query` and decodes its results as `T`. A failing statement
+    /// throws the server's error as `SurrealError.serverError`; in a
+    /// transaction, that of the statement that made it fail, not those the
+    /// server then reports as not executed or cancelled.
     public func query<T: Decodable & Sendable>(_ query: SurrealQuery<T>) async throws -> [T] {
         try await scope.core.query(query, session: scope.session, txn: scope.txn)
     }

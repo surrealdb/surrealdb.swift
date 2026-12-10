@@ -941,17 +941,11 @@ actor SurrealClientCore {
         _ results: [RPCQueryResult],
         as type: T.Type
     ) throws -> [T] {
+        if let cause = Self.rootCause(of: results) {
+            throw cause
+        }
         var decoded: [T] = []
-        var errors: [QueryErrorDetail] = []
-
-        for (index, row) in results.enumerated() {
-            if row.status == .err {
-                errors.append(
-                    QueryErrorDetail(index: index, message: row.errorMessage, kind: row.kind, details: row.details)
-                )
-                continue
-            }
-
+        for row in results {
             switch row.result {
             case .array(let array):
                 for element in array {
@@ -963,11 +957,6 @@ actor SurrealClientCore {
                 decoded.append(try row.result.decode(T.self))
             }
         }
-
-        if !errors.isEmpty {
-            throw SurrealError.queryErrors(errors)
-        }
-
         return decoded
     }
 }
@@ -1149,8 +1138,8 @@ extension SurrealClientCore {
         guard let first = results.first else {
             throw SurrealError.invalidResponse("Expected live query registration result.")
         }
-        guard first.status == .ok else {
-            throw SurrealError.queryErrors([QueryErrorDetail(index: 0, message: first.errorMessage, kind: first.kind, details: first.details)])
+        if let cause = Self.rootCause(of: [first]) {
+            throw cause
         }
 
         let candidate = first.result
