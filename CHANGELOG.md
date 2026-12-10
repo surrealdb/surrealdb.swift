@@ -53,6 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `SurrealQL.escapeIdent(_:)`, `SurrealQL.escapeFieldPath(_:)` and `SurrealQL.quote(_:)` for callers writing their own SurrealQL.
 
 ### Fixed
+- A record id with a range key passed to `select`, `create`, `update`, `upsert`, `merge`, `patch` or `delete(recordID:)` acted on every record in the range and returned only the first. These methods now throw `invalidQuery` for it before sending anything; use the `range:` methods with a `SurrealRecordRange`.
 - Over HTTP, a stored token the server refuses was reported on every request as `httpError(401)`, which a 4.0 server sends without a reason, so `isTokenExpired` was false for an expired token. `connect()` now checks a stored token over HTTP as it does over WebSocket: a refused one is dropped, and calls on the session throw the server's error, with its kind, until you sign in again.
 - `ServerErrorKind.Query.timedOut(duration:)` always held 0 seconds: it read the timeout as `{ secs, nanos }`, but the server sends a SurrealDB duration. It now holds the statement's timeout.
 - A transaction renaming a clashing binding could pick a name the same statement already binds or sets, depending on dictionary order: appending `RETURN [$x, $x_tx1]` after another `$x` could send one value for both. A rename now avoids every name the statement binds or mentions.

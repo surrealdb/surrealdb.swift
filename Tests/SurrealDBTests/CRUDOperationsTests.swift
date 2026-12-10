@@ -184,3 +184,29 @@ func recordRange_rendersAsSurrealQL() {
     #expect(SurrealRecordRange(table: "sr", begin: .excluded(.string("a")), end: .unbounded).surrealValue.sqlLiteral == "sr:`a`>..")
     #expect(SurrealRecordRange(table: "sr", begin: .unbounded, end: .excluded(.string("b"))).surrealValue.sqlLiteral == "sr:..`b`")
 }
+
+@Test
+func recordIDMethods_refuseARangeKeyBeforeSending() async throws {
+    // Not connected: a call that got as far as sending would throw notConnected.
+    let client = try SurrealClient(endpoint: "http://127.0.0.1:1")
+    let range = SurrealRecordID(table: "item", id: .range(SurrealRange(1...2)))
+    let item = Item(name: "x", qty: 1)
+    let calls: [(String, () async throws -> Void)] = [
+        ("select", { _ = try await client.select(recordID: range, as: Item.self) }),
+        ("create", { _ = try await client.create(recordID: range, content: item) }),
+        ("update", { _ = try await client.update(recordID: range, content: item) }),
+        ("upsert", { _ = try await client.upsert(recordID: range, content: item) }),
+        ("merge", { _ = try await client.merge(recordID: range, with: ItemChanges(qty: 2), as: Item.self) }),
+        ("patch", { _ = try await client.patch(recordID: range, [.remove(path: "/qty")], as: Item.self) }),
+        ("delete", { _ = try await client.delete(recordID: range, as: Item.self) }),
+    ]
+    for (name, call) in calls {
+        do {
+            try await call()
+            Issue.record("\(name): expected the range key to be refused")
+        } catch SurrealError.invalidQuery {
+        } catch {
+            Issue.record("\(name): expected invalidQuery, got \(error)")
+        }
+    }
+}

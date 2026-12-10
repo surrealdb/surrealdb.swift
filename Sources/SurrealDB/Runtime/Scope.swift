@@ -52,7 +52,7 @@ extension SurrealScoped {
         recordID: SurrealRecordID,
         as model: Model.Type
     ) async throws -> Model? {
-        try await scope.core.select(recordID: recordID, as: model, session: scope.session, txn: scope.txn)
+        try await scope.core.select(recordID: oneRecord(recordID), as: model, session: scope.session, txn: scope.txn)
     }
 
     /// Selects the records whose ids are in `range`.
@@ -71,7 +71,7 @@ extension SurrealScoped {
         recordID: SurrealRecordID,
         content: Model
     ) async throws -> Model? {
-        try await scope.core.create(recordID: recordID, content: content, session: scope.session, txn: scope.txn)
+        try await scope.core.create(recordID: oneRecord(recordID), content: content, session: scope.session, txn: scope.txn)
     }
 
     /// Replaces the content of every record matching `predicate`.
@@ -99,7 +99,7 @@ extension SurrealScoped {
         recordID: SurrealRecordID,
         content: Model
     ) async throws -> Model? {
-        try await scope.core.update(recordID: recordID, content: content, session: scope.session, txn: scope.txn)
+        try await scope.core.update(recordID: oneRecord(recordID), content: content, session: scope.session, txn: scope.txn)
     }
 
     /// Replaces the content of every record matching `predicate`, or creates
@@ -130,7 +130,7 @@ extension SurrealScoped {
         recordID: SurrealRecordID,
         content: Model
     ) async throws -> Model? {
-        try await scope.core.upsert(recordID: recordID, content: content, session: scope.session, txn: scope.txn)
+        try await scope.core.upsert(recordID: oneRecord(recordID), content: content, session: scope.session, txn: scope.txn)
     }
 
     /// Inserts `values` into `Model`'s table in one statement and returns
@@ -159,7 +159,7 @@ extension SurrealScoped {
         with data: some Encodable & Sendable,
         as model: Model.Type
     ) async throws -> Model? {
-        try await scope.core.merge(target: .recordID(recordID), where: nil, data: SurrealValue.fromEncodable(data), as: model, session: scope.session, txn: scope.txn).first
+        try await scope.core.merge(target: .recordID(oneRecord(recordID)), where: nil, data: SurrealValue.fromEncodable(data), as: model, session: scope.session, txn: scope.txn).first
     }
 
     /// Merges `data` into every record of `Model`'s table matching
@@ -188,7 +188,7 @@ extension SurrealScoped {
         _ operations: [SurrealPatchOperation],
         as model: Model.Type
     ) async throws -> Model? {
-        try await scope.core.patch(recordID: recordID, operations: operations, as: model, session: scope.session, txn: scope.txn)
+        try await scope.core.patch(recordID: oneRecord(recordID), operations: operations, as: model, session: scope.session, txn: scope.txn)
     }
 
     /// Creates an `edge` record from `from` to `to` (`RELATE from->edge->to`)
@@ -237,7 +237,7 @@ extension SurrealScoped {
         recordID: SurrealRecordID,
         as model: Model.Type
     ) async throws -> Model? {
-        try await scope.core.delete(recordID: recordID, as: model, session: scope.session, txn: scope.txn)
+        try await scope.core.delete(recordID: oneRecord(recordID), as: model, session: scope.session, txn: scope.txn)
     }
 
     /// Deletes the records whose ids are in `range`, returning them as they
@@ -248,6 +248,16 @@ extension SurrealScoped {
     ) async throws -> [Model] {
         try await scope.core.delete(range: range, as: model, session: scope.session, txn: scope.txn)
     }
+}
+
+/// The id a method that acts on one record is given. A range key stands for
+/// every record in the range, which such a method would change and then
+/// return only the first of.
+private func oneRecord(_ id: SurrealRecordID) throws -> SurrealRecordID {
+    if case .range = id.id {
+        throw SurrealError.invalidQuery("A record id with a range key stands for many records. Pass a SurrealRecordRange to select(range:), merge(range:) or delete(range:), or write a query.")
+    }
+    return id
 }
 
 /// A ``SurrealScoped`` value that stands for a whole session:
