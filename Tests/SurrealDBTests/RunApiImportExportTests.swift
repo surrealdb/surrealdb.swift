@@ -101,20 +101,6 @@ func exportOptions_onlySendsWhatWasSet() throws {
 }
 
 @Test
-func apiResponse_decodesStatusHeadersAndBody() throws {
-    let response = try SurrealAPIResponse(.object([
-        "status": .int(201),
-        "headers": .object(["x-out": .string("yes")]),
-        "body": .object(["n": .int(1)]),
-        "request_id": .string("r"),
-    ]))
-    #expect(response.status == 201)
-    #expect(response.headers == ["x-out": "yes"])
-    #expect(try response.body(as: [String: Int].self) == ["n": 1])
-    #expect(throws: SurrealError.self) { try SurrealAPIResponse(.string("nope")) }
-}
-
-@Test
 func integration_runCallsFunctions() async throws {
     guard IntegrationEnv.enabled else { return }
 
@@ -157,8 +143,10 @@ func integration_apiInvokesDefinedEndpoints() async throws {
         let client = try await integrationClient(endpoint)
         defer { Task { await client.close() } }
 
+        // Over the HTTP route the body arrives as bytes and must leave as
+        // bytes or text: the middleware reads and writes it as CBOR.
         _ = try await client.queryRaw("""
-            DEFINE API "/greet/:name" FOR get, post THEN {
+            DEFINE API "/greet/:name" FOR get, post MIDDLEWARE api::req::body("cbor"), api::res::body("cbor") THEN {
                 RETURN {
                     status: 201,
                     body: { hello: $request.params.name, q: $request.query, got: $request.body, h: $request.headers["x-test"] },
@@ -181,6 +169,44 @@ func integration_apiInvokesDefinedEndpoints() async throws {
         // Not defined for this method or path: a 404, not a thrown error.
         #expect(try await client.api("/greet/ada", method: .delete).status == 404)
         #expect(try await client.api("/missing").status == 404)
+    }
+}
+
+@Test
+func integration_apiNeedsNoQueryAccess() async throws {
+    guard IntegrationEnv.enabled else { return }
+
+    let admin = try await integrationClient(wsEndpoint())
+    defer { Task { await admin.close() } }
+    _ = try await admin.queryRaw("""
+        DEFINE API OVERWRITE "/open" FOR get MIDDLEWARE api::res::body("cbor") PERMISSIONS FULL THEN { RETURN { status: 200, body: { open: true } }; };
+        DEFINE API OVERWRITE "/text" FOR get PERMISSIONS FULL THEN { RETURN { status: 500, body: "bad" }; };
+        DEFINE API OVERWRITE "/away" FOR get PERMISSIONS FULL THEN { RETURN { status: 302, headers: { location: "http://127.0.0.1:9/elsewhere" } }; };
+        """)
+    guard case .string(let database)? = try await admin.queryRaw("RETURN session::db();").first?.result else {
+        Issue.record("Expected the admin's database")
+        return
+    }
+
+    for endpoint in integrationEndpoints {
+        // A guest, who may not run queries such as api::invoke.
+        let guest = try SurrealClient(endpoint: endpoint)
+        try await guest.connect()
+        defer { Task { await guest.close() } }
+        do {
+            _ = try await guest.api("/open")
+            Issue.record("\(endpoint): expected a namespace and database to be needed")
+        } catch SurrealError.invalidQuery {}
+        try await guest.use(namespace: IntegrationEnv.namespace, database: database)
+
+        #expect(try await guest.api("/open").body == .object(["open": .bool(true)]), "\(endpoint)")
+        let text = try await guest.api("/text")
+        #expect(text.status == 500, "\(endpoint)")
+        #expect(text.body == .bytes(Data("bad".utf8)), "\(endpoint)")
+        // A redirect is the endpoint's answer, not followed.
+        let away = try await guest.api("/away")
+        #expect(away.status == 302, "\(endpoint)")
+        #expect(away.headers["location"] == "http://127.0.0.1:9/elsewhere", "\(endpoint)")
     }
 }
 

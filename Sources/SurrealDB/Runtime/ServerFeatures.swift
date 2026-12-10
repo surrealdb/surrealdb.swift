@@ -104,26 +104,6 @@ public struct SurrealAPIResponse: Sendable, Hashable {
     public func body<T: Decodable>(as type: T.Type) throws -> T {
         try body.decode(type)
     }
-
-    init(_ value: SurrealValue) throws {
-        guard case .object(let object) = value else {
-            throw SurrealError.invalidResponse("Expected an API response object, got \(value.kindName).")
-        }
-        switch object["status"] {
-        case .int(let code)?:
-            status = Int(code)
-        default:
-            throw SurrealError.invalidResponse("Expected a status in the API response.")
-        }
-        var headers: [String: String] = [:]
-        if case .object(let raw)? = object["headers"] {
-            for (key, value) in raw {
-                if case .string(let text) = value { headers[key] = text }
-            }
-        }
-        self.headers = headers
-        body = object["body"] ?? .none
-    }
 }
 
 extension SurrealClientCore {
@@ -152,8 +132,9 @@ extension SurrealClientCore {
         return result
     }
 
-    /// Calls a `DEFINE API` endpoint through `api::invoke`, which works over
-    /// both transports.
+    /// Calls a `DEFINE API` endpoint through the server's `/api/:ns/:db/:path`
+    /// route, as the session, whichever transport the client uses: unlike
+    /// `api::invoke`, it needs no permission to run queries.
     func api(
         _ path: String,
         method: SurrealAPIMethod,
@@ -162,26 +143,76 @@ extension SurrealClientCore {
         query: [String: String],
         session: SessionID?
     ) async throws -> SurrealAPIResponse {
-        var request: [String: SurrealValue] = [
-            "method": .string(method.rawValue),
-            "headers": .object(headers.mapValues(SurrealValue.string)),
-            "query": .object(query.mapValues(SurrealValue.string)),
-        ]
-        if let body {
-            request["body"] = body
+        guard let http else {
+            throw SurrealError.unsupportedFeature("api needs the server's HTTP endpoint.")
         }
-        let results = try await queryRaw(
-            "RETURN api::invoke($_sdk_path, $_sdk_request);",
-            bindings: ["_sdk_path": .string(path), "_sdk_request": .object(request)],
-            session: session
+        try await awaitConnection()
+        guard isConnected else {
+            throw SurrealError.notConnected
+        }
+        let context = try sessionContext(for: session)
+        guard let namespace = context.namespace, let database = context.database else {
+            throw SurrealError.invalidQuery("api(_:) needs a namespace and database: select them with use(namespace:database:).")
+        }
+        let segments = [namespace, database] + path.split(separator: "/").map(String.init)
+        if segments.contains(where: { $0 == "." || $0 == ".." }) {
+            throw SurrealError.invalidQuery("An API path, namespace or database can't be . or ..")
+        }
+        if method == .get && body != nil {
+            throw SurrealError.invalidQuery("A GET request can't have a body.")
+        }
+
+        let requestType = Self.mediaType(headers.first { $0.key.lowercased() == "content-type" }?.value) ?? "application/cbor"
+        let data: Data?
+        switch body {
+        case nil:
+            data = nil
+        case let body? where requestType == "application/cbor":
+            data = try CBORSurrealCodec.encodeValue(body)
+        case let body? where Self.isJSON(requestType):
+            data = try JSONEncoder.surrealDefault.encode(body)
+        case .string(let text)?:
+            data = Data(text.utf8)
+        case .bytes(let bytes)?:
+            data = bytes
+        default:
+            throw SurrealError.invalidQuery("A body sent as \(requestType) must be a string or bytes.")
+        }
+
+        let (bytes, response) = try await http.api(
+            segments, method: method.rawValue.uppercased(), body: data, headers: headers, query: query, session: context
         )
-        guard let row = results.first else {
-            throw SurrealError.invalidResponse("Expected a result from api::invoke.")
+        let responseType = Self.mediaType(response.value(forHTTPHeaderField: "Content-Type"))
+        let value: SurrealValue
+        do {
+            if bytes.isEmpty {
+                value = .none
+            } else if responseType == "application/cbor" {
+                value = try CBORSurrealCodec.decodeValue(bytes)
+            } else if let responseType, Self.isJSON(responseType) {
+                value = try JSONDecoder.surrealDefault.decode(SurrealValue.self, from: bytes)
+            } else if responseType?.hasPrefix("text/") == true {
+                value = .string(String(decoding: bytes, as: UTF8.self))
+            } else {
+                value = .bytes(bytes)
+            }
+        } catch {
+            throw SurrealError.invalidResponse("The API response isn't valid \(responseType ?? ""): \(error)")
         }
-        guard row.status == .ok else {
-            throw SurrealError.queryErrors([QueryErrorDetail(index: 0, message: row.errorMessage, kind: row.kind, details: row.details)])
+        var responseHeaders: [String: String] = [:]
+        for case let (name as String, text as String) in response.allHeaderFields {
+            responseHeaders[name.lowercased()] = text
         }
-        return try SurrealAPIResponse(row.result)
+        return SurrealAPIResponse(status: response.statusCode, headers: responseHeaders, body: value)
+    }
+
+    /// The media type of a `Content-Type`, without its parameters.
+    private static func mediaType(_ contentType: String?) -> String? {
+        contentType?.split(separator: ";", maxSplits: 1).first.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+    }
+
+    private static func isJSON(_ type: String) -> Bool {
+        type == "application/json" || type.hasSuffix("+json")
     }
 
     func importSQL(_ sql: String, session: SessionID?) async throws {

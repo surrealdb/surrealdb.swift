@@ -356,8 +356,16 @@ extension SurrealSessionScoped {
         try await scope.core.run(name, version: version, arguments: arguments, session: scope.session).decode(type)
     }
 
-    /// Calls a `DEFINE API` endpoint on the selected database. A path with
-    /// no matching endpoint returns status 404 rather than throwing.
+    /// Calls a `DEFINE API` endpoint on the selected database through the
+    /// server's HTTP `/api` route, as this session, whichever transport the
+    /// client uses: it needs no permission to run queries. `body` is sent as
+    /// CBOR unless `headers` give another `Content-Type` (JSON, or a string
+    /// or bytes as they are), and the response body is read by its own:
+    /// CBOR, JSON, text, or bytes otherwise. The endpoint writes structured
+    /// bodies with its `api::res::body` middleware. Every status is returned
+    /// rather than thrown, 404 for a path with no endpoint included, and a
+    /// redirect is returned rather than followed. Throws
+    /// `SurrealError.invalidQuery` without a namespace and database selected.
     public func api(
         _ path: String,
         method: SurrealAPIMethod = .get,

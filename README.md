@@ -775,9 +775,12 @@ let length = try await client.run("string::len", arguments: [.string("abcd")])  
 let greeting = try await client.run("fn::greet", arguments: [.string("Ada")], as: String.self)
 ```
 
-`api` calls an endpoint defined with `DEFINE API`, through `api::invoke`, so it works over either transport:
+`api` calls an endpoint defined with `DEFINE API` on the selected database. It goes through the server's HTTP `/api` route whichever transport the client uses, as the client's session, so it needs no permission to run queries. The endpoint gets the body as bytes and must return bytes or text, so an endpoint that reads or writes structured values does so with the `api::req::body` and `api::res::body` middleware. The client sends the body as CBOR, unless `headers` give another `Content-Type`: JSON, or a string or bytes sent as they are. It reads the response body by its `Content-Type`: CBOR, JSON, text, or bytes for anything else.
 
 ```swift
+// DEFINE API "/users/:id" FOR post
+//     MIDDLEWARE api::req::body("cbor"), api::res::body("cbor")
+//     THEN { ... };
 let response = try await client.api(
     "/users/ada",
     method: .post,
@@ -789,7 +792,7 @@ response.status                         // 201
 let user = try response.body(as: User.self)
 ```
 
-A path or method with no endpoint returns status 404 rather than throwing.
+Every status is returned rather than thrown, including 404 for a path or method with no endpoint, and a redirect is returned rather than followed.
 
 ---
 

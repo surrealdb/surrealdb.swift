@@ -135,6 +135,12 @@ enum CBORSurrealCodec {
         return try CBORSerialization.data(from: .map(map))
     }
 
+    /// Encodes a single value as a CBOR body.
+    static func encodeValue(_ value: SurrealValue) throws -> Data {
+        try checkEncodable(value)
+        return try CBORSerialization.data(from: toCBOR(value))
+    }
+
     /// Decodes a CBOR body that holds a single value.
     static func decodeValue(_ data: Data, dialect: CBORDialect = .cbor) throws -> SurrealValue {
         try CBORStructure.checkDuplicateKeys(data)

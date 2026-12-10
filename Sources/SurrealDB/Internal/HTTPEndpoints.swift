@@ -1,6 +1,6 @@
 import Foundation
 
-/// The server's plain HTTP routes (`/health`, `/import`, `/export`), which
+/// The server's plain HTTP routes (`/health`, `/import`, `/export`, `/api`), which
 /// both transports reach over HTTP. `baseURL` is the server root: the RPC
 /// endpoint without `/rpc`, with `ws`/`wss` mapped to `http`/`https`.
 /// `timeout` bounds the health check; an import or export runs as long as
@@ -89,6 +89,49 @@ struct HTTPEndpoints: Sendable {
         return text
     }
 
+    /// Calls a `DEFINE API` endpoint at `/api/` followed by `segments`, the
+    /// namespace, database and path, as `session`. Whatever status the
+    /// endpoint answers is returned, and a redirect isn't followed, so the
+    /// session's token goes to this server alone.
+    func api(
+        _ segments: [String],
+        method: String,
+        body: Data?,
+        headers: [String: String],
+        query: [String: String],
+        session: SessionContext
+    ) async throws -> (Data, HTTPURLResponse) {
+        guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
+            throw SurrealError.invalidEndpoint(baseURL.absoluteString)
+        }
+        // Each part is encoded whole, so none can add a segment, a query or a fragment.
+        let base = components.percentEncodedPath.hasSuffix("/") ? String(components.percentEncodedPath.dropLast()) : components.percentEncodedPath
+        components.percentEncodedPath = base + "/api/" + segments.map(Self.encoded).joined(separator: "/")
+        let pairs = query.sorted { $0.key < $1.key }.map { "\(Self.encoded($0.key))=\(Self.encoded($0.value))" }
+        components.percentEncodedQuery = pairs.isEmpty ? nil : pairs.joined(separator: "&")
+        components.fragment = nil
+        guard let url = components.url else {
+            throw SurrealError.invalidEndpoint(baseURL.absoluteString)
+        }
+
+        var urlRequest = URLRequest(url: url, timeoutInterval: timeout)
+        urlRequest.httpMethod = method
+        urlRequest.httpBody = body
+        urlRequest.setValue("application/cbor", forHTTPHeaderField: "Content-Type")
+        urlRequest.setValue("application/cbor", forHTTPHeaderField: "Accept")
+        for (name, value) in headers {
+            urlRequest.setValue(value, forHTTPHeaderField: name)
+        }
+        Self.present(session, on: &urlRequest)
+        return try await perform(urlRequest, delegate: NoRedirects())
+    }
+
+    private static let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
+    private static func encoded(_ text: String) -> String {
+        text.addingPercentEncoding(withAllowedCharacters: unreserved) ?? ""
+    }
+
     /// Sends a request to `path` under the base URL and returns the body,
     /// throwing `httpError` for anything but a 2xx response.
     func request(
@@ -129,21 +172,30 @@ struct HTTPEndpoints: Sendable {
             urlRequest.setValue(accept, forHTTPHeaderField: "Accept")
         }
         if let session {
-            if let namespace = session.namespace {
-                urlRequest.setValue(namespace, forHTTPHeaderField: "Surreal-NS")
-            }
-            if let database = session.database {
-                urlRequest.setValue(database, forHTTPHeaderField: "Surreal-DB")
-            }
-            if let token = session.accessToken {
-                urlRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            }
+            Self.present(session, on: &urlRequest)
         }
+        let (data, response) = try await perform(urlRequest)
+        return (data, response.statusCode)
+    }
 
+    /// Sends the session's namespace, database and token with a request.
+    private static func present(_ session: SessionContext, on urlRequest: inout URLRequest) {
+        if let namespace = session.namespace {
+            urlRequest.setValue(namespace, forHTTPHeaderField: "Surreal-NS")
+        }
+        if let database = session.database {
+            urlRequest.setValue(database, forHTTPHeaderField: "Surreal-DB")
+        }
+        if let token = session.accessToken {
+            urlRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+    }
+
+    private func perform(_ urlRequest: URLRequest, delegate: (any URLSessionTaskDelegate)? = nil) async throws -> (Data, HTTPURLResponse) {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await urlSession.data(for: urlRequest)
+            (data, response) = try await urlSession.data(for: urlRequest, delegate: delegate)
         } catch let error as URLError where error.code == .timedOut {
             throw SurrealError.timeout
         } catch let error as URLError where error.code == .cancelled {
@@ -155,6 +207,18 @@ struct HTTPEndpoints: Sendable {
         guard let http = response as? HTTPURLResponse else {
             throw SurrealError.invalidResponse("Expected an HTTP response.")
         }
-        return (data, http.statusCode)
+        return (data, http)
+    }
+}
+
+/// Hands a redirect back as the response rather than following it.
+private final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest
+    ) async -> URLRequest? {
+        nil
     }
 }
