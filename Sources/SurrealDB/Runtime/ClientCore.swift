@@ -92,6 +92,12 @@ actor SurrealClientCore {
                 // A SessionContext passed at init only exists locally until
                 // it's applied to the new connection.
                 try await apply(session: nil, context: rootSession)
+            } else if let token = rootSession.accessToken {
+                // Over HTTP the token goes with every request, and a refusal
+                // there says only 401. Checked here, a refused token is
+                // reported to each request as the server explained it, as
+                // over WebSocket.
+                try await apply(session: nil, context: SessionContext(accessToken: token))
             }
             scheduleExpiry(of: rootSession.accessToken, session: nil)
         } catch {
@@ -342,7 +348,9 @@ actor SurrealClientCore {
     private func apply(session: SessionID?, context: SessionContext, stopOnError: Bool = true) async throws {
         func step(_ method: String, _ params: [SurrealValue]) async throws {
             do {
-                _ = try await performRPC(method, params: params, session: session)
+                // The token to check is the parameter: over HTTP, a header
+                // carrying it too would be refused before it's explained.
+                _ = try await performRPC(method, params: params, session: session, anonymous: method == "authenticate")
             } catch SurrealError.serverError(let refusal) where method == "authenticate" {
                 // The server would refuse this token every time. Throwing
                 // would fail every connect(), and only a connected client

@@ -105,3 +105,39 @@ func integration_invalidateStaysLocalOverHTTP() async throws {
     try await client.use(namespace: IntegrationEnv.namespace, database: IntegrationEnv.database)
     #expect(try await client.queryRaw("RETURN 1;").first?.result == .int(1))
 }
+
+@Test
+func integration_aRefusedStoredTokenIsReportedAlikeOverBothTransports() async throws {
+    guard IntegrationEnv.enabled, !shouldSkipSignin() else { return }
+
+    let admin = try await integrationClient(wsEndpoint())
+    defer { Task { await admin.close() } }
+    _ = try await admin.queryRaw("DEFINE USER fleeting ON DATABASE PASSWORD 'pw' ROLES VIEWER DURATION FOR TOKEN 1s, FOR SESSION 1h;")
+    guard case .array(let names)? = try await admin.queryRaw("RETURN [session::ns(), session::db()];").first?.result,
+          case .string(let namespace) = names[0], case .string(let database) = names[1] else {
+        Issue.record("Expected the admin's namespace and database")
+        return
+    }
+    let signer = try SurrealClient(endpoint: wsEndpoint())
+    try await signer.connect()
+    let expired = try await signer.signin(.database(namespace: namespace, database: database, username: "fleeting", password: "pw")).access
+    await signer.close()
+    try await Task.sleep(nanoseconds: 2_000_000_000)
+
+    // Each request is refused with the server's reason for refusing the
+    // token, which over HTTP only a check on connecting can learn.
+    for endpoint in integrationEndpoints {
+        for (token, reason) in [(expired, ServerErrorKind.NotAllowed.Auth.tokenExpired), ("not-a-jwt", .invalidAuth)] {
+            let client = try SurrealClient(endpoint: endpoint, session: SessionContext(namespace: namespace, database: database, accessToken: token))
+            try await client.connect()
+            do {
+                let rows = try await client.queryRaw("RETURN 1;")
+                Issue.record("\(endpoint): expected the token to be refused, got \(rows)")
+            } catch let error as SurrealError {
+                #expect(error.serverErrorKind == .notAllowed(.auth(reason)), "\(endpoint): \(error)")
+                #expect(error.isTokenExpired == (reason == .tokenExpired), "\(endpoint): \(error)")
+            }
+            await client.close()
+        }
+    }
+}
