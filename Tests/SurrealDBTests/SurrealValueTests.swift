@@ -28,6 +28,38 @@ func surrealValue_jsonObjectKeepsZeroAndOneAsNumbers() throws {
 }
 
 @Test
+func surrealValue_jsonCarriesGeometriesAsGeoJSONAndRangesAsText() throws {
+    func json(_ value: SurrealValue) throws -> Any { try JSONSerialization.jsonObject(with: JSONEncoder().encode(value), options: .fragmentsAllowed) }
+    let point = try #require(try json(.geometry(.point([1.5, 2]))) as? [String: Any])
+    #expect(point["type"] as? String == "Point")
+    #expect(point["coordinates"] as? [Double] == [1.5, 2])
+    let collection = try #require(try json(.geometry(.collection([.line([[0, 1], [2, 3]])]))) as? [String: Any])
+    let line = try #require((collection["geometries"] as? [[String: Any]])?.first)
+    #expect(collection["type"] as? String == "GeometryCollection")
+    #expect(line["type"] as? String == "LineString")
+    #expect(line["coordinates"] as? [[Double]] == [[0, 1], [2, 3]])
+    #expect((try SurrealValue.geometry(.point([1.5, 2])).jsonObject() as? [String: Any])?["type"] as? String == "Point")
+    #expect(try json(.range(SurrealRange(begin: .included(.int(1)), end: .excluded(.int(5))))) as? String == "1..5")
+}
+
+@Test
+func integration_jsonWireSendsGeometriesAsGeoJSON() async throws {
+    guard IntegrationEnv.enabled else { return }
+
+    // A variable goes as a bound value, not a literal in the query: JSON
+    // carries a geometry as a GeoJSON object and a range as its text.
+    let client = try SurrealClient(endpoint: wsEndpoint(), wireProtocol: .json)
+    try await client.connect()
+    defer { Task { await client.close() } }
+    try await authenticateIfNeeded(client)
+    try await client.use(namespace: IntegrationEnv.namespace, database: IntegrationEnv.database)
+    try await client.set("g", value: .geometry(.polygon([[[0, 0], [1, 0], [1, 1], [0, 0]]])))
+    try await client.set("r", value: .range(SurrealRange(begin: .included(.int(1)), end: .excluded(.int(5)))))
+    let rows = try await client.queryRaw("RETURN [$g.type, array::len($g.coordinates[0]), $r];")
+    #expect(rows.first?.result == .array([.string("Polygon"), .int(4), .string("1..5")]))
+}
+
+@Test
 func surrealPredicate_buildsExpectedSQL() {
     struct Model: SurrealModel {
         static let surrealTable = "person"

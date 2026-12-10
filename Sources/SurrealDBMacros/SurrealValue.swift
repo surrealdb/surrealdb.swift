@@ -120,6 +120,24 @@ public enum SurrealGeometry: Sendable, Hashable, Codable {
     case multiPolygon([[[[Double]]]])
     case collection([SurrealGeometry])
 
+    /// The geometry as a GeoJSON object, the form JSON carries it in.
+    var geoJSON: SurrealValue {
+        func positions(_ value: [[Double]]) -> SurrealValue { .array(value.map { .array($0.map(SurrealValue.double)) }) }
+        let type: String
+        let coordinates: SurrealValue
+        switch self {
+        case .point(let value): (type, coordinates) = ("Point", .array(value.map(SurrealValue.double)))
+        case .line(let value): (type, coordinates) = ("LineString", positions(value))
+        case .polygon(let value): (type, coordinates) = ("Polygon", .array(value.map(positions)))
+        case .multiPoint(let value): (type, coordinates) = ("MultiPoint", positions(value))
+        case .multiLine(let value): (type, coordinates) = ("MultiLineString", .array(value.map(positions)))
+        case .multiPolygon(let value): (type, coordinates) = ("MultiPolygon", .array(value.map { .array($0.map(positions)) }))
+        case .collection(let value):
+            return .object(["type": .string("GeometryCollection"), "geometries": .array(value.map(\.geoJSON))])
+        }
+        return .object(["type": .string(type), "coordinates": coordinates])
+    }
+
     /// The geometry as a GeoJSON object literal, which SurrealQL reads as a
     /// geometry.
     var geoJSONLiteral: String {
@@ -266,11 +284,11 @@ public indirect enum SurrealValue: Sendable, Hashable, Codable {
         case .recordID(let value):
             try container.encode(value.rawValue)
         case .range(let value):
-            try container.encode(String(describing: value))
+            try container.encode(SurrealRecordID.rangeText(value, \.sqlLiteral))
         case .set(let value):
             try container.encode(value)
         case .geometry(let value):
-            try container.encode(String(describing: value))
+            try value.geoJSON.encode(to: encoder)
         case .file(let value):
             try container.encode(value.rawValue)
         case .array(let value):
@@ -353,7 +371,7 @@ public indirect enum SurrealValue: Sendable, Hashable, Codable {
         case .set(let value):
             return try value.map { try $0.jsonObject() }
         case .geometry(let value):
-            return ["geometry": String(describing: value)]
+            return try value.geoJSON.jsonObject()
         case .file(let value):
             return value.rawValue
         case .array(let value):
