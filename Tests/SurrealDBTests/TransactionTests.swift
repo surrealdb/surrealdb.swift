@@ -65,3 +65,19 @@ func integration_transactionsThrowTheFailureAndReturnTheirStatements() async thr
         #expect(try await client.queryRaw("RETURN record::exists(d:1);").first?.result == .bool(false), "\(endpoint)")
     }
 }
+
+@Test
+func transaction_renamesAClashingBindingToANameTheStatementDoesntUse() {
+    // Dictionary order varies between instances, so repeat it.
+    for _ in 0..<10 {
+        let tx = SurrealTransaction()
+        tx.append("RETURN $x;", bindings: ["x": .int(1)])
+        tx.append("LET $x_tx2 = 4; RETURN [$x, $x_tx1, $x_tx2];", bindings: ["x": .int(2), "x_tx1": .int(3)])
+        let (sql, bindings) = tx.build()
+        let names = sql.components(separatedBy: "RETURN [")[1].components(separatedBy: "]")[0]
+            .components(separatedBy: ", ").map { String($0.dropFirst()) }
+        #expect(bindings[names[0]] == .int(2), "\(sql)")
+        #expect(names[1] == "x_tx1" && bindings["x_tx1"] == .int(3), "\(sql)")
+        #expect(names[2] == "x_tx2" && bindings["x_tx2"] == nil, "\(sql)")
+    }
+}

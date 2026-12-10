@@ -31,7 +31,7 @@ public final class SurrealTransaction: @unchecked Sendable {
         for (key, value) in bindings {
             let finalKey: String
             if let existing = self.bindings[key], existing != value {
-                finalKey = nextUniqueKey(preferred: key)
+                finalKey = nextUniqueKey(preferred: key, besides: bindings, in: sql)
                 mapping[key] = finalKey
             } else {
                 finalKey = key
@@ -145,11 +145,14 @@ public final class SurrealTransaction: @unchecked Sendable {
         return keywords
     }
 
-    private func nextUniqueKey(preferred: String) -> String {
+    /// `preferred_txN`, bound by no statement so far and neither bound nor
+    /// mentioned by the one being appended, so no rename can land on a name
+    /// another rename changes, or on a variable the statement sets itself.
+    private func nextUniqueKey(preferred: String, besides statement: [String: SurrealValue], in sql: String) -> String {
         repeat {
             bindingCounter += 1
             let candidate = "\(preferred)_tx\(bindingCounter)"
-            if bindings[candidate] == nil {
+            if bindings[candidate] == nil, statement[candidate] == nil, !sql.contains("$" + candidate) {
                 return candidate
             }
         } while true
