@@ -53,6 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `SurrealQL.escapeIdent(_:)`, `SurrealQL.escapeFieldPath(_:)` and `SurrealQL.quote(_:)` for callers writing their own SurrealQL.
 
 ### Fixed
+- `ServerErrorKind.Query.timedOut(duration:)` always held 0 seconds: it read the timeout as `{ secs, nanos }`, but the server sends a SurrealDB duration. It now holds the statement's timeout.
 - A transaction renaming a clashing binding could pick a name the same statement already binds or sets, depending on dictionary order: appending `RETURN [$x, $x_tx1]` after another `$x` could send one value for both. A rename now avoids every name the statement binds or mentions.
 - JSON encoding wrote a geometry or a range as a Swift debug description, wherever a value isn't written into a query: variables set with `set`, sign-in variables, `api()` bodies, `jsonObject()` and `JSONEncoder`. A geometry is now a GeoJSON object, as the server writes it, and a range its SurrealQL text (`1..5`).
 - Over JSON, a record id with a datetime in its key, such as `reading:['sensor', d'…']`, couldn't be read back, so decoding a model with that id threw a DecodingError after the write had succeeded. `SurrealRecordID(parsing:)` now reads datetimes in array and object keys.

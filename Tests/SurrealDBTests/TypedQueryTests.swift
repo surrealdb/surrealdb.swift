@@ -52,3 +52,24 @@ func integration_typedQueriesReturnOneResultPerStatement() async throws {
         #expect(rows.last == [.recordID(SurrealRecordID(table: table, id: .int(1))), .recordID(SurrealRecordID(table: table, id: .int(2)))], "\(endpoint)")
     }
 }
+
+@Test
+func integration_aTimedOutStatementReportsItsTimeout() async throws {
+    guard IntegrationEnv.enabled else { return }
+
+    for endpoint in integrationEndpoints {
+        let client = try await integrationClient(endpoint)
+        defer { Task { await client.close() } }
+        _ = try await client.queryRaw("CREATE foo:1; CREATE foo:2;")
+        do {
+            _ = try await client.query(SurrealQuery<SurrealValue>(sql: "SELECT * FROM foo TIMEOUT 1ns;"))
+            Issue.record("Expected the query to time out")
+        } catch let error as SurrealError {
+            guard case .query(.some(.timedOut(let duration)))? = error.serverErrorKind else {
+                Issue.record("\(endpoint): \(error)")
+                continue
+            }
+            #expect(duration == .init(seconds: 0, nanoseconds: 1), "\(endpoint)")
+        }
+    }
+}
