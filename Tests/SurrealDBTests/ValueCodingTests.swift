@@ -227,3 +227,16 @@ func valueCoding_decodesABigDecimalIntoDecimal() throws {
     #expect(throws: DecodingError.self) { try SurrealValue.bigDecimal(nines + "1").decode(Decimal.self) }
     #expect(throws: DecodingError.self) { try SurrealValue.bigDecimal("1e200").decode(Decimal.self) }
 }
+
+@Test
+func valueCoding_encodesASwiftSetAsASet() throws {
+    struct Tagged: Codable, Equatable {
+        var tags: Set<String>
+        var groups: [Set<Int>]
+    }
+    let tagged = Tagged(tags: ["x"], groups: [[1]])
+    let value = try SurrealValue.fromEncodable(tagged)
+    #expect(value == .object(["tags": .set([.string("x")]), "groups": .array([.set([.int(1)])])]))
+    #expect(try value.decode(Tagged.self) == tagged)
+    #expect(try SurrealValue.fromEncodable(Set([true])) == .set([.bool(true)]))
+}

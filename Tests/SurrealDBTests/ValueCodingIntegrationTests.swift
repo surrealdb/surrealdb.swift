@@ -10,6 +10,7 @@ private struct Event: SurrealModel, Codable, Sendable, Equatable {
     var token: UUID
     var blob: Data
     var wait: SurrealValue
+    var tags: Set<String>
 }
 
 @Test
@@ -28,7 +29,8 @@ func integration_typedValuesRoundTripWithoutLoss() async throws {
             at: at,
             token: UUID(),
             blob: Data([0, 255]),
-            wait: .duration("1h30m")
+            wait: .duration("1h30m"),
+            tags: ["a", "b"]
         )
 
         let created = try #require(try await client.create(original).first)
@@ -39,13 +41,14 @@ func integration_typedValuesRoundTripWithoutLoss() async throws {
         #expect(created.token == original.token)
         #expect(created.blob == original.blob)
         #expect(created.wait == .duration("1h30m"))
+        #expect(created.tags == ["a", "b"])
 
         // The server stored real types, not strings.
         let types = try await client.queryRaw(
-            "SELECT VALUE [type::is_record(owner), type::is_datetime(at), type::is_uuid(token), type::is_bytes(blob), type::is_duration(wait), at < d'1970-01-01'] FROM type::record($id);",
+            "SELECT VALUE [type::is_record(owner), type::is_datetime(at), type::is_uuid(token), type::is_bytes(blob), type::is_duration(wait), at < d'1970-01-01', type::is_set(tags)] FROM type::record($id);",
             bindings: ["id": .recordID(id)]
         )
-        #expect(types.first?.result == .array([.array(Array(repeating: .bool(true), count: 6))]))
+        #expect(types.first?.result == .array([.array(Array(repeating: .bool(true), count: 7))]))
 
         let fetched = try await client.select(recordID: id, as: Event.self)
         #expect(fetched == created)

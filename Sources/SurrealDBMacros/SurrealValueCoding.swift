@@ -489,6 +489,16 @@ struct SurrealValueDecoder: Decoder {
 
 // MARK: - Encoding
 
+/// A Swift `Set`, whose elements `SurrealValueEncoder` sends as a SurrealDB
+/// set.
+private protocol EncodableSet {
+    var encodableElements: [any Encodable] { get }
+}
+
+extension Set: EncodableSet where Element: Encodable {
+    fileprivate var encodableElements: [any Encodable] { Array(self) }
+}
+
 /// Builds a `SurrealValue` tree. Containers write into shared boxes so nested
 /// containers can be filled after they're handed out, as Codable requires.
 final class SurrealValueEncoder: Encoder {
@@ -503,6 +513,10 @@ final class SurrealValueEncoder: Encoder {
     static func box<T: Encodable>(_ value: T, codingPath: [any CodingKey]) throws -> SurrealValue {
         if let special = boxSpecial(value) {
             return special
+        }
+        // A Set encodes itself as an array; SurrealDB has sets of its own.
+        if let set = value as? any EncodableSet {
+            return .set(try set.encodableElements.map { try box($0, codingPath: codingPath) })
         }
         let encoder = SurrealValueEncoder(codingPath: codingPath)
         try value.encode(to: encoder)
