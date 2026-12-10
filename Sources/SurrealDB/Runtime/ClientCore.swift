@@ -506,9 +506,22 @@ actor SurrealClientCore {
         _ = try sessionContext(for: session)
         if serverKeepsState {
             _ = try await rpc("let", params: [.string(name), value], session: session)
+        } else if Self.protectedVariables.contains(name) {
+            // Sent with every query, it would fail each one. Refused here
+            // with the error both 3.3 and 4.0 give a `let` of it.
+            throw SurrealError.serverError(RPCErrorObject(
+                code: -32603,
+                kind: "Validation",
+                message: "Cannot set protected variable: \(name)",
+                details: .object(["kind": .string("InvalidParams")]),
+                cause: nil
+            ))
         }
         setSessionContext(for: session) { $0.variables[name] = value }
     }
+
+    /// The names the server keeps for the session's own values.
+    private static let protectedVariables: Set<String> = ["access", "auth", "session", "token"]
 
     func unset(_ name: String, session: SessionID?) async throws {
         _ = try sessionContext(for: session)

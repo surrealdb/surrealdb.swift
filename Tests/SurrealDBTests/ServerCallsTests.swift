@@ -286,3 +286,25 @@ func integration_wsConnectsDespiteAStaleTokenAndReportsIt() async throws {
     try await client.use(namespace: IntegrationEnv.namespace, database: IntegrationEnv.database)
     #expect(try await client.queryRaw("RETURN 1;").first?.result == .int(1))
 }
+
+@Test
+func integration_protectedVariablesAreRefusedOverBothTransports() async throws {
+    guard IntegrationEnv.enabled else { return }
+
+    for endpoint in integrationEndpoints {
+        let client = try await integrationClient(endpoint)
+        defer { Task { await client.close() } }
+        for name in ["access", "auth", "session", "token"] {
+            do {
+                try await client.set(name, value: .int(1))
+                Issue.record("\(endpoint): set(\(name)) wasn't refused")
+            } catch {
+                #expect((error as? SurrealError)?.serverErrorKind == .validation(.invalidParams), "\(endpoint) \(name)")
+            }
+        }
+        // Refused before it was kept, so queries carry on; the names are
+        // case-sensitive.
+        try await client.set("Auth", value: .int(2))
+        #expect(try await client.queryRaw("RETURN $Auth;").first?.result == .int(2), "\(endpoint)")
+    }
+}
