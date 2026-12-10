@@ -148,6 +148,9 @@ public enum SignInCredentials: Sendable {
     case root(username: String, password: String)
     case namespace(namespace: String, username: String, password: String)
     case database(namespace: String, database: String, username: String, password: String)
+    /// A record user of the access method `access`, signed in with
+    /// `variables`. Record access is defined on a database: the namespace
+    /// and database are the ones given, or else the ones selected.
     case accessVariables(namespace: String? = nil, database: String? = nil, access: String, variables: [String: SurrealValue])
     /// A bearer key for the access method `access`, defined on the root, on
     /// `namespace`, or on `database` in `namespace`: give exactly the
@@ -176,20 +179,7 @@ public enum SignInCredentials: Sendable {
                 "pass": .string(password),
             ])
         case let .accessVariables(namespace, database, access, variables):
-            let ns = namespace ?? session.namespace
-            let db = database ?? session.database
-            if (namespace == nil && database != nil) || (db != nil && ns == nil) {
-                throw SurrealError.invalidCredentials("Namespace is required whenever database is provided.")
-            }
-            var payload = variables
-            payload["ac"] = .string(access)
-            if let ns {
-                payload["ns"] = .string(ns)
-            }
-            if let db {
-                payload["db"] = .string(db)
-            }
-            return .object(payload)
+            return try recordAccessPayload(namespace: namespace, database: database, access: access, variables: variables, session: session)
         case let .accessBearer(namespace, database, access, key):
             // Only what's given: the level of the access method, which the
             // selected namespace and database don't tell.
@@ -212,27 +202,35 @@ public enum SignInCredentials: Sendable {
 }
 
 public enum SignUpCredentials: Sendable {
+    /// A new record user of the access method `access`, signed up with
+    /// `variables`, as for ``SignInCredentials/accessVariables(namespace:database:access:variables:)``.
     case accessRecord(namespace: String? = nil, database: String? = nil, access: String, variables: [String: SurrealValue])
 
     func payload(using session: SessionContext) throws -> SurrealValue {
         switch self {
         case let .accessRecord(namespace, database, access, variables):
-            let ns = namespace ?? session.namespace
-            let db = database ?? session.database
-            if (namespace == nil && database != nil) || (db != nil && ns == nil) {
-                throw SurrealError.invalidCredentials("Namespace is required whenever database is provided.")
-            }
-            var payload = variables
-            payload["ac"] = .string(access)
-            if let ns {
-                payload["ns"] = .string(ns)
-            }
-            if let db {
-                payload["db"] = .string(db)
-            }
-            return .object(payload)
+            return try recordAccessPayload(namespace: namespace, database: database, access: access, variables: variables, session: session)
         }
     }
+}
+
+/// The payload a record access sign-in or sign-up sends: `variables`, the
+/// access method, and the namespace and database, given or selected.
+private func recordAccessPayload(
+    namespace: String?,
+    database: String?,
+    access: String,
+    variables: [String: SurrealValue],
+    session: SessionContext
+) throws -> SurrealValue {
+    guard let ns = namespace ?? session.namespace, let db = database ?? session.database else {
+        throw SurrealError.invalidCredentials("Record access needs a namespace and a database: pass them, or select them with use().")
+    }
+    var payload = variables
+    payload["ac"] = .string(access)
+    payload["ns"] = .string(ns)
+    payload["db"] = .string(db)
+    return .object(payload)
 }
 
 public enum QueryResultStatus: String, Sendable, Codable {

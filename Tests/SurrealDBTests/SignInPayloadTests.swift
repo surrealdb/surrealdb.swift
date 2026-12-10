@@ -46,3 +46,24 @@ func integration_aNamespaceBearerKeySignsInWithADatabaseSelected() async throws 
         await client.close()
     }
 }
+
+@Test
+func recordAccess_needsANamespaceAndDatabase() throws {
+    let selected = SessionContext(namespace: "ns", database: "db")
+    let expected: SurrealValue = .object(["name": .string("a"), "ac": .string("acc"), "ns": .string("ns"), "db": .string("db2")])
+    #expect(try SignInCredentials.accessVariables(database: "db2", access: "acc", variables: ["name": .string("a")]).payload(using: selected) == expected)
+    #expect(try SignUpCredentials.accessRecord(database: "db2", access: "acc", variables: ["name": .string("a")]).payload(using: selected) == expected)
+
+    let unselected: [SessionContext] = [SessionContext(), SessionContext(namespace: "ns")]
+    for session in unselected {
+        #expect(throws: SurrealError.self) {
+            try SignInCredentials.accessVariables(access: "acc", variables: [:]).payload(using: session)
+        }
+        #expect(throws: SurrealError.self) {
+            try SignUpCredentials.accessRecord(access: "acc", variables: [:]).payload(using: session)
+        }
+    }
+    // The target goes after the variables, as JS sends it.
+    #expect(try SignInCredentials.accessVariables(access: "acc", variables: ["ns": .string("other")]).payload(using: selected)
+        == .object(["ac": .string("acc"), "ns": .string("ns"), "db": .string("db")]))
+}
