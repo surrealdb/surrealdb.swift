@@ -128,6 +128,24 @@ func integration_runCallsFunctions() async throws {
         await #expect(throws: SurrealError.self) {
             _ = try await client.run("fn::missing")
         }
+
+        // The session's variables reach the function over HTTP too.
+        _ = try await client.queryRaw("DEFINE FUNCTION fn::seex() { RETURN $x; };")
+        try await client.set("x", value: .int(9))
+        #expect(try await client.run("fn::seex") == .int(9), "\(endpoint)")
+
+        // A name that isn't one is refused before anything is sent.
+        do {
+            _ = try await client.run("string::len(1); RETURN 2")
+            Issue.record("Expected the name to be refused")
+        } catch SurrealError.invalidQuery {}
+        // A failing function throws the server's error, with its kind.
+        do {
+            _ = try await client.run("string::nope", arguments: [.string("x")])
+            Issue.record("Expected an unknown function to fail")
+        } catch let error as SurrealError {
+            #expect(error.serverErrorKind != nil, "\(endpoint): \(error)")
+        }
     }
 }
 

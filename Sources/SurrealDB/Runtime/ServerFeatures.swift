@@ -127,10 +127,29 @@ public struct SurrealAPIResponse: Sendable, Hashable {
 }
 
 extension SurrealClientCore {
-    /// Calls a server-side function by name (`run`), such as `fn::greet` or
-    /// `string::len`.
+    /// Calls a server-side function by name, such as `fn::greet` or
+    /// `string::len`, as the query `name<version>(arguments)` with the
+    /// arguments bound, so that over HTTP it sees the session's variables.
     func run(_ name: String, version: String?, arguments: [SurrealValue], session: SessionID?) async throws -> SurrealValue {
-        try await rpc("run", params: [.string(name), version.map(SurrealValue.string) ?? .none, .array(arguments)], session: session)
+        // Written into the query, so each must be what it claims to be.
+        guard name.range(of: "^[a-zA-Z0-9_:]+$", options: .regularExpression) != nil else {
+            throw SurrealError.invalidQuery("Invalid function name: \(name)")
+        }
+        if let version, version.range(of: "^[0-9.]+$", options: .regularExpression) == nil {
+            throw SurrealError.invalidQuery("Invalid function version: \(version)")
+        }
+        var bindings: [String: SurrealValue] = [:]
+        for (index, argument) in arguments.enumerated() {
+            bindings["_run_arg\(index)"] = argument
+        }
+        let parameters = arguments.indices.map { "$_run_arg\($0)" }.joined(separator: ", ")
+        let versioned = version.map { "\(name)<\($0)>" } ?? name
+        let results = try await queryRaw("\(versioned)(\(parameters));", bindings: bindings, session: session)
+        if let cause = Self.rootCause(of: results) { throw cause }
+        guard let result = results.first?.result else {
+            throw SurrealError.invalidResponse("Expected the result of \(name).")
+        }
+        return result
     }
 
     /// Calls a `DEFINE API` endpoint through `api::invoke`, which works over

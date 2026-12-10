@@ -39,7 +39,8 @@ public enum SurrealError: Error, Sendable {
     /// failures, not the statements in the dump.
     case importFailed([QueryErrorDetail])
     /// The client refused to send a query that wouldn't do what was asked,
-    /// such as a `COMMIT` inside `transaction { }`.
+    /// such as a `COMMIT` inside `transaction { }`, or a function name given
+    /// to `run` that isn't one.
     case invalidQuery(String)
 
     public var message: String {

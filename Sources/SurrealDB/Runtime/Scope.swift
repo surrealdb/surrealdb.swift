@@ -330,7 +330,11 @@ extension SurrealSessionScoped {
 
     /// Calls a server-side function by name, such as `fn::greet` or
     /// `string::len`, with `arguments`. `version` picks a version of a
-    /// `DEFINE MODEL` function.
+    /// `DEFINE MODEL` function. The call is sent as a query, so the function
+    /// sees the session's variables over both transports. A failure throws
+    /// the server's error as `SurrealError.serverError`; a name made of
+    /// anything but letters, digits, `_` and `:`, or a version of anything
+    /// but digits and dots, is refused with `SurrealError.invalidQuery`.
     public func run(_ name: String, version: String? = nil, arguments: [SurrealValue] = []) async throws -> SurrealValue {
         try await scope.core.run(name, version: version, arguments: arguments, session: scope.session)
     }

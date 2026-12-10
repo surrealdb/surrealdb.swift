@@ -51,6 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `SurrealQL.escapeIdent(_:)`, `SurrealQL.escapeFieldPath(_:)` and `SurrealQL.quote(_:)` for callers writing their own SurrealQL.
 
 ### Fixed
+- `run(_:)` used the server's `run` method, which over HTTP doesn't see the variables set with `set(_:value:)`, and reported a mistyped function name as an internal error. It now sends `name(arguments)` as a query with the arguments bound, as the JS SDK does, and refuses a name or version that isn't one with `SurrealError.invalidQuery`.
 - `signin(.accessBearer(…))` filled a namespace or database left out of the credentials from the one selected, so a key for an access method on the root or a namespace was looked up on the selected database, and refused. Only the namespace and database given are sent now.
 - A session stayed signed in after its token expired: over WebSocket the server kept it signed in until the session itself ended, and over HTTP every call failed with a 401, `invalidate()` included, so the client couldn't even sign out. The client now signs a session out when its token expires, and over HTTP `invalidate()` forgets the token without asking the server.
 - An endpoint whose scheme had capitals, such as `WS://host:8000`, was accepted, and `connect()` then crashed the app with an uncaught Objective-C exception. The scheme is now lower-cased.
