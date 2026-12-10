@@ -63,8 +63,10 @@ public enum GraphEdgeKind: String, Sendable, Codable, CaseIterable {
 public enum ResultKind: String, Sendable, Codable, CaseIterable {
     case attribute
     case entity
+    case action
     case chunk
     case memoryChunk = "memory_chunk"
+    case turn
     case section
 }
 
@@ -73,7 +75,7 @@ public enum Tier: String, Sendable, Codable, CaseIterable {
     case direct
     case cache
     case hybrid
-    case fullContext = "full_context"
+    case escalated
 }
 
 /// Classification the router assigned to a memory query.

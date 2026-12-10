@@ -52,18 +52,16 @@ final class EndpointTests: XCTestCase {
         let http = MockHTTPClient()
         http.enqueue(.json([
             "documents": [],
-            "page": 0,
-            "pageSize": 10,
-            "total": 0
+            "page": ["hasMore": false]
         ]))
         let client = try makeClient(http)
         _ = try await client.documents.list(status: .ready, mimeType: "application/pdf", page: 1, pageSize: 10)
         let url = http.recorded.first!.url.absoluteString
         XCTAssertTrue(url.contains("/documents?"))
         XCTAssertTrue(url.contains("status=ready"))
-        XCTAssertTrue(url.contains("mime_type=application/pdf") || url.contains("mime_type=application%2Fpdf"))
+        XCTAssertTrue(url.contains("mimeType=application/pdf") || url.contains("mimeType=application%2Fpdf"))
         XCTAssertTrue(url.contains("page=1"))
-        XCTAssertTrue(url.contains("page_size=10"))
+        XCTAssertTrue(url.contains("pageSize=10"))
     }
 
     func testDocumentUploadSendsMetadataPart() async throws {
@@ -90,7 +88,8 @@ final class EndpointTests: XCTestCase {
         XCTAssertTrue(raw.contains("name=\"metadata\""))
         XCTAssertTrue(raw.contains("name=\"file\""))
         XCTAssertTrue(raw.contains("\"title\":\"Returns Policy\""))
-        XCTAssertTrue(raw.contains("\"mime_type\":\"application/pdf\""))
+        XCTAssertFalse(raw.contains("\"mime_type\""))
+        XCTAssertTrue(raw.contains("filename=\"returns.pdf\"\r\nContent-Type: application/pdf\r\n"))
     }
 
     func testKeywordsSearch() async throws {
@@ -305,11 +304,11 @@ final class EndpointTests: XCTestCase {
             "latencyMs": 12,
             "cached": false,
             "createdAt": "2026-01-01T00:00:00Z"
-        ]]]))
+        ]], "page": ["hasMore": false]]))
         let client = try makeClient(http)
         let traces = try await client.traces.list(limit: 50)
-        XCTAssertEqual(traces.count, 1)
-        XCTAssertEqual(traces.first?.id, "trace:1")
+        XCTAssertEqual(traces.traces.count, 1)
+        XCTAssertEqual(traces.traces.first?.id, "trace:1")
         XCTAssertTrue(http.recorded.first!.url.absoluteString.contains("limit=50"))
     }
 

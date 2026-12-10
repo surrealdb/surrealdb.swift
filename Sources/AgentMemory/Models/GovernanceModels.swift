@@ -8,6 +8,11 @@ public struct ScopeNode: Sendable, Codable, Equatable {
     public let tombstonedAt: String?
 }
 
+public struct ScopeListResponse: Sendable, Codable, Equatable, PagedResponse {
+    public let scopes: [ScopeNode]
+    public let page: PageMeta
+}
+
 public struct ForgetScopeResult: Sendable, Codable, Equatable {
     public let forgotten: Int
 }
@@ -20,6 +25,11 @@ public struct Principal: Sendable, Codable, Equatable {
     public let displayName: String
     /// Map of scope path to the verbs granted on it.
     public let grants: [String: [String]]
+}
+
+public struct PrincipalListResponse: Sendable, Codable, Equatable, PagedResponse {
+    public let principals: [Principal]
+    public let page: PageMeta
 }
 
 public struct EffectiveGrants: Sendable, Codable, Equatable {
@@ -41,8 +51,9 @@ public struct AuditRow: Sendable, Codable, Equatable {
     public let createdAt: String
 }
 
-struct AuditResponse: Codable {
-    let rows: [AuditRow]
+public struct AuditResponse: Sendable, Codable, Equatable, PagedResponse {
+    public let rows: [AuditRow]
+    public let page: PageMeta
 }
 
 // MARK: - fsck (integrity report)

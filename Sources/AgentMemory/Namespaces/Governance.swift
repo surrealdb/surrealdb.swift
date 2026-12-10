@@ -13,8 +13,20 @@ public struct ScopesNamespace: Sendable {
         self.base = "\(Paths.endUserBase(contextId))/scopes"
     }
 
-    public func list(onBehalfOf: String? = nil) async throws -> [ScopeNode] {
-        try await transport.get(base, extraHeaders: delegationHeaders(onBehalfOf), as: [ScopeNode].self)
+    /// Lists one page of registered scope nodes. A page can hold fewer than
+    /// `limit` nodes while more remain, because nodes the caller has no grant
+    /// over are dropped after the page is bounded: follow `page.nextCursor`
+    /// rather than stopping at a short page, or call `listAll`.
+    public func list(limit: Int? = nil, cursor: String? = nil, onBehalfOf: String? = nil) async throws -> ScopeListResponse {
+        let q = QueryItems.from([("limit", limit), ("cursor", cursor)])
+        return try await transport.get(base, query: q, extraHeaders: delegationHeaders(onBehalfOf), as: ScopeListResponse.self)
+    }
+
+    /// Every registered scope node, following `page.nextCursor` to the last page.
+    public func listAll(limit: Int? = nil, onBehalfOf: String? = nil) async throws -> [ScopeNode] {
+        try await collectPages("scopes", rows: \.scopes) { cursor in
+            try await list(limit: limit, cursor: cursor, onBehalfOf: onBehalfOf)
+        }
     }
 
     @discardableResult
@@ -80,8 +92,18 @@ public struct PrincipalsNamespace: Sendable {
         self.base = "\(Paths.endUserBase(contextId))/principals"
     }
 
-    public func list(onBehalfOf: String? = nil) async throws -> [Principal] {
-        try await transport.get(base, extraHeaders: delegationHeaders(onBehalfOf), as: [Principal].self)
+    /// Lists one page of the context's principals. `count: true` also returns
+    /// `page.totalSize`, at the cost of counting every match.
+    public func list(limit: Int? = nil, cursor: String? = nil, count: Bool? = nil, onBehalfOf: String? = nil) async throws -> PrincipalListResponse {
+        let q = QueryItems.from([("limit", limit), ("cursor", cursor), ("count", count)])
+        return try await transport.get(base, query: q, extraHeaders: delegationHeaders(onBehalfOf), as: PrincipalListResponse.self)
+    }
+
+    /// Every principal in the context, following `page.nextCursor` to the last page.
+    public func listAll(limit: Int? = nil, onBehalfOf: String? = nil) async throws -> [Principal] {
+        try await collectPages("principals", rows: \.principals) { cursor in
+            try await list(limit: limit, cursor: cursor, onBehalfOf: onBehalfOf)
+        }
     }
 
     public func get(_ principalId: String, onBehalfOf: String? = nil) async throws -> Principal {

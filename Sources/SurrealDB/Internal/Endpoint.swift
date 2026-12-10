@@ -26,6 +26,8 @@ enum Endpoint {
         }
 
         components.path = path
+        // The scheme is case-insensitive, but the engines and `asHTTP` match it in lower case.
+        components.scheme = scheme
         guard let normalized = components.url else {
             throw SurrealError.invalidEndpoint(value)
         }

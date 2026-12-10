@@ -15,7 +15,7 @@ import Foundation
 /// that's local, one-shot configuration with no server-side identity, whereas
 /// a `SurrealSession` is live, forkable, closeable, and tracked by the server
 /// under its own `SessionID`.
-public struct SurrealSession: SurrealLiveQueryable {
+public struct SurrealSession: SurrealLiveQueryable, SurrealSessionScoped {
     private let core: SurrealClientCore
 
     /// This session's identifier, as attached on the server.
@@ -24,6 +24,10 @@ public struct SurrealSession: SurrealLiveQueryable {
     init(core: SurrealClientCore, id: SessionID) {
         self.core = core
         self.id = id
+    }
+
+    public var scope: SurrealScope {
+        SurrealScope(core: core, session: id, txn: nil)
     }
 
     /// Whether this session is still attached to the connection. Becomes
@@ -59,129 +63,5 @@ public struct SurrealSession: SurrealLiveQueryable {
             try? await closeSession()
             throw error
         }
-    }
-
-    public func use(namespace: String?, database: String?) async throws {
-        try await core.use(namespace: namespace, database: database, session: id)
-    }
-
-    public func signin(_ credentials: SignInCredentials) async throws -> AuthTokens {
-        try await core.signin(credentials, session: id)
-    }
-
-    public func signup(_ credentials: SignUpCredentials) async throws -> AuthTokens {
-        try await core.signup(credentials, session: id)
-    }
-
-    public func authenticate(_ token: String) async throws {
-        try await core.authenticate(token, session: id)
-    }
-
-    public func invalidate() async throws {
-        try await core.invalidate(session: id)
-    }
-
-    public func set(_ name: String, value: SurrealValue) async throws {
-        try await core.set(name, value: value, session: id)
-    }
-
-    public func unset(_ name: String) async throws {
-        try await core.unset(name, session: id)
-    }
-
-    public func query<T: Decodable & Sendable>(_ query: SurrealQuery<T>) async throws -> [T] {
-        try await core.query(query, session: id)
-    }
-
-    public func queryRaw(_ sql: String, bindings: [String: SurrealValue] = [:]) async throws -> [RPCQueryResult] {
-        try await core.queryRaw(sql, bindings: bindings, session: id)
-    }
-
-    public func transaction(
-        _ build: @Sendable (SurrealTransaction) throws -> Void
-    ) async throws -> [RPCQueryResult] {
-        try await core.transaction(build, session: id)
-    }
-
-    public func select<Model: SurrealModel & Decodable & Sendable>(
-        _ model: Model.Type,
-        where predicate: SurrealPredicate? = nil,
-        limit: Int? = nil,
-        start: Int? = nil
-    ) async throws -> [Model] {
-        try await core.select(model, where: predicate, limit: limit, start: start, session: id)
-    }
-
-    public func create<Model: SurrealModel & Codable & Sendable>(_ value: Model) async throws -> [Model] {
-        try await core.create(value, session: id)
-    }
-
-    public func select<Model: SurrealModel & Decodable & Sendable>(
-        recordID: SurrealRecordID,
-        as model: Model.Type
-    ) async throws -> Model? {
-        try await core.select(recordID: recordID, as: model, session: id)
-    }
-
-    public func create<Model: SurrealModel & Codable & Sendable>(
-        recordID: SurrealRecordID,
-        content: Model
-    ) async throws -> Model? {
-        try await core.create(recordID: recordID, content: content, session: id)
-    }
-
-    public func update<Model: SurrealModel & Codable & Sendable>(
-        _ model: Model.Type,
-        content: Model,
-        where predicate: SurrealPredicate? = nil
-    ) async throws -> [Model] {
-        try await core.update(model, content: content, where: predicate, session: id)
-    }
-
-    public func upsert<Model: SurrealModel & Codable & Sendable>(
-        _ model: Model.Type,
-        content: Model,
-        where predicate: SurrealPredicate? = nil
-    ) async throws -> [Model] {
-        try await core.upsert(model, content: content, where: predicate, session: id)
-    }
-
-    public func delete<Model: SurrealModel & Decodable & Sendable>(
-        _ model: Model.Type,
-        where predicate: SurrealPredicate? = nil
-    ) async throws -> [Model] {
-        try await core.delete(model, where: predicate, session: id)
-    }
-
-    public func update<Model: SurrealModel & Codable & Sendable>(
-        recordID: SurrealRecordID,
-        content: Model
-    ) async throws -> Model? {
-        try await core.update(recordID: recordID, content: content, session: id)
-    }
-
-    public func upsert<Model: SurrealModel & Codable & Sendable>(
-        recordID: SurrealRecordID,
-        content: Model
-    ) async throws -> Model? {
-        try await core.upsert(recordID: recordID, content: content, session: id)
-    }
-
-    public func delete<Model: SurrealModel & Decodable & Sendable>(
-        recordID: SurrealRecordID,
-        as model: Model.Type
-    ) async throws -> Model? {
-        try await core.delete(recordID: recordID, as: model, session: id)
-    }
-
-    /// Opens a live query stream scoped to this session. Throws
-    /// `SurrealError.unsupportedFeature` when the client was created with an
-    /// HTTP endpoint.
-    public func live<T: Decodable & Sendable>(_ query: LiveQuery<T>) async throws -> AsyncStream<LiveEvent<T>> {
-        try await core.live(query, session: id)
-    }
-
-    public func kill(liveQueryID: UUID) async throws {
-        try await core.kill(liveQueryID: liveQueryID, session: id)
     }
 }

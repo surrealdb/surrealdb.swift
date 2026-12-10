@@ -83,3 +83,8 @@ public struct KeyDetail: Sendable, Codable, Equatable {
         self.validUntil = try c.decodeIfPresent(String.self, forKey: .validUntil)
     }
 }
+
+public struct KeyListResponse: Sendable, Codable, Equatable, PagedResponse {
+    public let keys: [KeyDetail]
+    public let page: PageMeta
+}

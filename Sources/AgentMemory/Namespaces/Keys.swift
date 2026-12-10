@@ -34,8 +34,20 @@ public struct KeysNamespace: Sendable {
         return try await transport.decode(MintedKey.self, from: respData)
     }
 
-    public func list(onBehalfOf: String? = nil) async throws -> [KeyDetail] {
-        try await transport.get(base, extraHeaders: delegationHeaders(onBehalfOf), as: [KeyDetail].self)
+    /// Lists one page of key metadata (secrets are never included). A page can
+    /// hold fewer than `limit` keys while more remain, because keys the caller
+    /// may not see are dropped after the page is bounded: follow
+    /// `page.nextCursor`, or call `listAll`.
+    public func list(limit: Int? = nil, cursor: String? = nil, count: Bool? = nil, onBehalfOf: String? = nil) async throws -> KeyListResponse {
+        let q = QueryItems.from([("limit", limit), ("cursor", cursor), ("count", count)])
+        return try await transport.get(base, query: q, extraHeaders: delegationHeaders(onBehalfOf), as: KeyListResponse.self)
+    }
+
+    /// Every key the caller can see, following `page.nextCursor` to the last page.
+    public func listAll(limit: Int? = nil, onBehalfOf: String? = nil) async throws -> [KeyDetail] {
+        try await collectPages("keys", rows: \.keys) { cursor in
+            try await list(limit: limit, cursor: cursor, onBehalfOf: onBehalfOf)
+        }
     }
 
     public func delete(_ keyName: String, onBehalfOf: String? = nil) async throws {

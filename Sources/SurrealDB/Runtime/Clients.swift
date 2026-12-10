@@ -6,7 +6,7 @@ import Foundation
 /// queries and automatic reconnection. `http://` and `https://` endpoints use
 /// the request/response HTTP engine, which does not support live queries; on
 /// those endpoints `live(_:)` throws `SurrealError.unsupportedFeature`.
-public actor SurrealClient: SurrealLiveQueryable {
+public actor SurrealClient: SurrealLiveQueryable, SurrealSessionScoped {
     private nonisolated let core: SurrealClientCore
 
     /// The transport selected for the endpoint.
@@ -21,6 +21,10 @@ public actor SurrealClient: SurrealLiveQueryable {
     /// This client is always scoped to the connection's default/root session.
     public nonisolated let id: SessionID? = nil
 
+    public nonisolated var scope: SurrealScope {
+        SurrealScope(core: core, session: nil, txn: nil)
+    }
+
     public init(
         endpoint: String,
         wireProtocol: SurrealWireProtocol = .cbor,
@@ -29,7 +33,8 @@ public actor SurrealClient: SurrealLiveQueryable {
         session: SessionContext = .init()
     ) throws {
         let rpcURL = try Endpoint.normalizedRPCURL(from: endpoint)
-        let codec = makeWireCodec(wireProtocol)
+        let codec = makeWireCodec(wireProtocol, offersCBOR2: options.negotiatesCBOR2)
+        let status = ConnectionStatusBroadcaster()
 
         let transport: any RPCEngine
         switch rpcURL.scheme?.lowercased() {
@@ -39,7 +44,8 @@ public actor SurrealClient: SurrealLiveQueryable {
                 endpoint: rpcURL,
                 clientOptions: options,
                 wsOptions: websocketOptions,
-                codec: codec
+                codec: codec,
+                status: status
             )
         case "http", "https":
             self.engine = .http
@@ -54,13 +60,43 @@ public actor SurrealClient: SurrealLiveQueryable {
             throw SurrealError.invalidEndpoint(endpoint)
         }
 
-        self.core = SurrealClientCore(engine: transport, sessionContext: session)
+        self.core = SurrealClientCore(
+            engine: transport,
+            sessionContext: session,
+            http: HTTPEndpoints(rpcURL: rpcURL, timeout: options.requestTimeout),
+            checkServerVersion: options.checkServerVersion,
+            requestTimeout: options.requestTimeout,
+            status: status
+        )
+        self.status = status
+    }
+
+    private nonisolated let status: ConnectionStatusBroadcaster
+
+    /// Where the connection stands right now.
+    public nonisolated var connectionStatus: SurrealConnectionStatus {
+        status.current
+    }
+
+    /// A stream that starts with the current status and then yields each
+    /// change: `.connecting` and `.connected` on `connect()`,
+    /// `.reconnecting(attempt:)` while a WebSocket retries after a drop,
+    /// `.connected` once it's back and sessions and live queries are
+    /// restored, and `.disconnected` after `close()` or when retrying gives
+    /// up. If you fall far behind, older updates are dropped in favour of the
+    /// latest.
+    public nonisolated func connectionStatusUpdates() -> AsyncStream<SurrealConnectionStatus> {
+        status.updates()
     }
 
     public func connect() async throws {
         try await core.connect()
     }
 
+    /// Closes the connection and forgets its state: the sign-in, the
+    /// namespace and database, the variables and the sessions made with
+    /// `newSession()`. A later `connect()` starts from the `SessionContext`
+    /// the client was created with.
     public func close() async {
         await core.close()
     }
@@ -90,126 +126,19 @@ public actor SurrealClient: SurrealLiveQueryable {
         SurrealSession(core: core, id: id)
     }
 
-    public func use(namespace: String?, database: String?) async throws {
-        try await core.use(namespace: namespace, database: database, session: nil)
+    /// The CBOR dialect the connection uses (`cbor.2` once negotiated).
+    func cborDialect() async -> CBORDialect? {
+        await core.cborDialect()
     }
 
-    public func signin(_ credentials: SignInCredentials) async throws -> AuthTokens {
-        try await core.signin(credentials, session: nil)
+    /// The server's version, e.g. `"3.3.4"`.
+    public func version() async throws -> String {
+        try await core.version()
     }
 
-    public func signup(_ credentials: SignUpCredentials) async throws -> AuthTokens {
-        try await core.signup(credentials, session: nil)
-    }
-
-    public func authenticate(_ token: String) async throws {
-        try await core.authenticate(token, session: nil)
-    }
-
-    public func invalidate() async throws {
-        try await core.invalidate(session: nil)
-    }
-
-    public func set(_ name: String, value: SurrealValue) async throws {
-        try await core.set(name, value: value, session: nil)
-    }
-
-    public func unset(_ name: String) async throws {
-        try await core.unset(name, session: nil)
-    }
-
-    public func query<T: Decodable & Sendable>(_ query: SurrealQuery<T>) async throws -> [T] {
-        try await core.query(query, session: nil)
-    }
-
-    public func queryRaw(_ sql: String, bindings: [String: SurrealValue] = [:]) async throws -> [RPCQueryResult] {
-        try await core.queryRaw(sql, bindings: bindings, session: nil)
-    }
-
-    public func transaction(
-        _ build: @Sendable (SurrealTransaction) throws -> Void
-    ) async throws -> [RPCQueryResult] {
-        try await core.transaction(build, session: nil)
-    }
-
-    public func select<Model: SurrealModel & Decodable & Sendable>(
-        _ model: Model.Type,
-        where predicate: SurrealPredicate? = nil,
-        limit: Int? = nil,
-        start: Int? = nil
-    ) async throws -> [Model] {
-        try await core.select(model, where: predicate, limit: limit, start: start, session: nil)
-    }
-
-    public func create<Model: SurrealModel & Codable & Sendable>(_ value: Model) async throws -> [Model] {
-        try await core.create(value, session: nil)
-    }
-
-    public func select<Model: SurrealModel & Decodable & Sendable>(
-        recordID: SurrealRecordID,
-        as model: Model.Type
-    ) async throws -> Model? {
-        try await core.select(recordID: recordID, as: model, session: nil)
-    }
-
-    public func create<Model: SurrealModel & Codable & Sendable>(
-        recordID: SurrealRecordID,
-        content: Model
-    ) async throws -> Model? {
-        try await core.create(recordID: recordID, content: content, session: nil)
-    }
-
-    public func update<Model: SurrealModel & Codable & Sendable>(
-        _ model: Model.Type,
-        content: Model,
-        where predicate: SurrealPredicate? = nil
-    ) async throws -> [Model] {
-        try await core.update(model, content: content, where: predicate, session: nil)
-    }
-
-    public func upsert<Model: SurrealModel & Codable & Sendable>(
-        _ model: Model.Type,
-        content: Model,
-        where predicate: SurrealPredicate? = nil
-    ) async throws -> [Model] {
-        try await core.upsert(model, content: content, where: predicate, session: nil)
-    }
-
-    public func delete<Model: SurrealModel & Decodable & Sendable>(
-        _ model: Model.Type,
-        where predicate: SurrealPredicate? = nil
-    ) async throws -> [Model] {
-        try await core.delete(model, where: predicate, session: nil)
-    }
-
-    public func update<Model: SurrealModel & Codable & Sendable>(
-        recordID: SurrealRecordID,
-        content: Model
-    ) async throws -> Model? {
-        try await core.update(recordID: recordID, content: content, session: nil)
-    }
-
-    public func upsert<Model: SurrealModel & Codable & Sendable>(
-        recordID: SurrealRecordID,
-        content: Model
-    ) async throws -> Model? {
-        try await core.upsert(recordID: recordID, content: content, session: nil)
-    }
-
-    public func delete<Model: SurrealModel & Decodable & Sendable>(
-        recordID: SurrealRecordID,
-        as model: Model.Type
-    ) async throws -> Model? {
-        try await core.delete(recordID: recordID, as: model, session: nil)
-    }
-
-    /// Opens a live query stream. Throws `SurrealError.unsupportedFeature` when
-    /// the client was created with an HTTP endpoint.
-    public func live<T: Decodable & Sendable>(_ query: LiveQuery<T>) async throws -> AsyncStream<LiveEvent<T>> {
-        try await core.live(query, session: nil)
-    }
-
-    public func kill(liveQueryID: UUID) async throws {
-        try await core.kill(liveQueryID: liveQueryID, session: nil)
+    /// Checks the server's `/health` endpoint, throwing if it isn't healthy.
+    /// Works for WebSocket endpoints too: it goes over HTTP to the same host.
+    public func health() async throws {
+        try await core.health()
     }
 }

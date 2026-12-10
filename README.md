@@ -7,7 +7,7 @@ A Swift SDK for [SurrealDB](https://surrealdb.com) with full async/await support
 ## Requirements
 
 - Swift 6.1+
-- SurrealDB v3+
+- SurrealDB 3.x or 4.x (CI tests 3.3.4, 4.0.2 and the nightly build)
 
 ## Platforms
 
@@ -33,7 +33,7 @@ Add the package to your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/surrealdb/surrealdb.swift.git", from: "0.1.0"),
+    .package(url: "https://github.com/surrealdb/surrealdb.swift.git", from: "1.0.0-alpha.2"),
 ],
 targets: [
     .target(
@@ -97,6 +97,8 @@ struct Article: Codable, Sendable {
 // Article.Fields.views   → SurrealField<Article, Int>
 ```
 
+A `nil` property is NONE: the record is written without the field, as a field defined `option<T>` expects. A field that holds NULL, such as one defined `TYPE datetime | null`, refuses NONE, so model it as a double optional: `var deleted: Date??` reads NULL as `.some(nil)` and writes it back as NULL, and reads a missing field as `nil`.
+
 If you prefer not to use the macro, conform to `SurrealModel` manually:
 
 ```swift
@@ -141,11 +143,29 @@ let client = try SurrealClient(
     endpoint: "ws://localhost:8000",
     websocketOptions: SurrealWebSocketOptions(
         reconnectEnabled: true,
-        maxReconnectAttempts: 8,
-        reconnectBaseDelay: 0.5
+        maxReconnectAttempts: -1,
+        reconnectBaseDelay: 0.5,
+        reconnectMaxDelay: 30
     )
 )
 ```
+
+You can watch the connection's state, for example to show it in your UI:
+
+```swift
+for await status in client.connectionStatusUpdates() {
+    switch status {
+    case .connecting: print("Connecting…")
+    case .connected: print("Connected")
+    case .reconnecting(let attempt): print("Reconnecting (attempt \(attempt))…")
+    case .disconnected: print("Disconnected")
+    }
+}
+```
+
+The stream starts with the current status. `client.connectionStatus` reads it without waiting. After a reconnect, `.connected` comes once the sessions and live queries are restored.
+
+`connect()` waits for the server to answer before returning, and throws if it can't be reached within `pongTimeout`. Calls made from other tasks while `connect()` is in progress, or while the client reconnects, wait until the session is back on the connection, or the attempt has failed, for at most `requestTimeout`. A connection whose server stops answering pings for `pongTimeout` is treated as dropped. After a drop, the client retries until it reconnects, doubling the delay from `reconnectBaseDelay` up to `reconnectMaxDelay`. With `maxReconnectAttempts` set to a positive number it gives up after that many attempts; calling `connect()` again starts over.
 
 ### Wire Protocol
 
@@ -162,7 +182,42 @@ let json = try SurrealClient(
 )
 ```
 
+Over JSON the server reads a string that looks like a record id, a datetime or a UUID as that type, so a `String` such as `"note:hello"` or `"2024-01-01T00:00:00Z"` is stored as a record id or a datetime. Use CBOR where such strings must stay strings.
+
 The wire protocol controls both the HTTP `Content-Type` and the WebSocket sub-protocol negotiated during the handshake.
+
+#### `cbor.2` and sized numbers
+
+SurrealDB 4.0 adds sized numbers (`i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `u64`, `f16` and `f32`) and a CBOR dialect, `cbor.2`, that carries them. Plain `cbor` widens them: the integers arrive as `int` (a `u64` above `Int64.max` as a decimal) and the floats as `float`.
+
+The client asks for `cbor.2` and falls back to `cbor`:
+
+- Over WebSocket it offers the sub-protocols `cbor.2` and `cbor`, and uses the one the server picks.
+- Over HTTP it sends plain `cbor` with `Accept: application/cbor; v=2`. Once a response comes back as `v=2`, it sends `v=2` too.
+
+Servers before 4.0 pick plain `cbor`, so nothing changes for them. On `cbor.2`, sized numbers decode to `SurrealValue.sized(SurrealSizedNumber)`, and `.sized` values you send keep their width. Over `cbor` and JSON the client widens them, as the server does.
+
+`cbor.2` also carries the other kinds 4.0 adds, each as its own `SurrealValue` case:
+
+| SurrealDB kind | `SurrealValue` | Over plain `cbor`, the server sends | and the client sends |
+| --- | --- | --- | --- |
+| `date` | `.date(daysSinceEpoch:)` | a datetime, at midnight UTC | the same datetime |
+| `timestamp` | `.timestamp(seconds:nanoseconds:)` | a datetime, its wall clock read as UTC | the same datetime |
+| `time` | `.time(nanoseconds:)` | a duration | text (`12:34:56.789`) |
+| `interval` | `.interval(months:days:microseconds:)` | text (`P1Y2M3DT4H5M6.5S`) | the same text |
+| `bigdecimal` | `.bigDecimal(_:)` | a decimal if it fits one, else text | the same |
+| `regex` | `.regex(_:)` | nothing: the response fails | the pattern as text |
+
+A 4.0 server stores a datetime in a `date` or `timestamp` field, and a decimal in a `bigdecimal` field, so those need nothing more. Text needs a cast in the query, such as `<time>$t` or `<interval>$i`; a duration can't be cast to a time, which is why a time is sent as text. JSON carries all six as text. `Date` fields in your models read a date or a timestamp on either dialect, and `String` fields read the text of any of the six.
+
+To always use plain `cbor`:
+
+```swift
+let client = try SurrealClient(
+    endpoint: "ws://localhost:8000",
+    options: SurrealClientOptions(negotiatesCBOR2: false)
+)
+```
 
 ### Selecting a Namespace and Database
 
@@ -250,6 +305,24 @@ let client = try SurrealClient(
 )
 ```
 
+With a token pair from a record access method that has `WITH REFRESH`, `authenticate` refreshes the pair if the access token has expired, and returns the pair to keep:
+
+```swift
+tokens = try await client.authenticate(tokens)
+
+// Or explicitly
+tokens = try await client.refresh(tokens)
+
+// Make the refresh token unusable, for example on sign-out
+try await client.revoke(tokens)
+```
+
+`info()` returns the signed-in record user, and `info(as:)` decodes it:
+
+```swift
+let me = try await client.info(as: User.self)
+```
+
 `SessionContext` here is a static, local snapshot passed at `init` to resume a login — it has no identity on the server. Don't confuse it with `SurrealSession` (below), a live, forkable, server-tracked session identified by a `SessionID`.
 
 ### Invalidating a session
@@ -257,6 +330,17 @@ let client = try SurrealClient(
 ```swift
 try await client.invalidate()
 ```
+
+### Server information
+
+```swift
+let version = try await client.version()  // "3.3.4"
+try await client.health()                 // throws if the server isn't healthy
+```
+
+`health()` calls the server's HTTP `/health` endpoint, whichever transport the client uses.
+
+`connect()` checks the server version and throws `SurrealError.unsupportedServerVersion` for anything outside `ServerVersion.minimum` (3.0.0) up to, but not including, `ServerVersion.maximum` (5.0.0). Set `checkServerVersion: false` in `SurrealClientOptions` to skip the check.
 
 ---
 
@@ -291,7 +375,9 @@ try await session.unset("minAge")
 
 `set`/`unset` are also available on `SurrealClient` itself, scoped to the default session.
 
-Variables are merged into each query's bindings client-side — they are not server-side `LET` parameters. Contexts the server evaluates on its own (for example live-query permission clauses referencing `$minAge`) won't see them. This differs from the JavaScript SDK, whose `set`/`unset` issue server-side RPCs.
+Over WebSocket, `set` and `unset` define and remove the parameter on the server (the `let` and `unset` RPC methods), so anything the server evaluates for that session sees it, and they're defined again after a reconnect. HTTP keeps no session state on the server, so there the variables are sent with each query instead.
+
+`reset()` clears the session: namespace, database, authentication and variables.
 
 ### Closing a session
 
@@ -317,7 +403,11 @@ Session state is tracked per client instance: `session(id:)` only works for ids 
 
 ### Reconnection behaviour
 
-When the WebSocket reconnects after a drop, the client automatically re-attaches every session and replays its namespace/database selection and authentication. Bound variables live client-side, so they survive reconnects without any replay. Live queries are **not** re-registered — their streams finish when the connection drops and must be re-opened by the caller.
+When the WebSocket reconnects after a drop, the client automatically re-attaches every session and replays its namespace/database selection, authentication and variables. Live queries started with `live(_:)` are re-issued on the new connection and their streams carry on, so don't re-open them; streams from `liveOf(_:as:)` finish, since the SDK doesn't know their query. Notifications sent while the connection was down are lost.
+
+A session is signed out when its token expires, as the server would otherwise keep a WebSocket session signed in past that point and refuse every HTTP request carrying it: calls on it then run anonymously until you sign in again. Over HTTP, `invalidate()` only forgets the token, so it works whatever the server makes of it.
+
+A stored token the server no longer accepts, such as one that has expired, is dropped when the client connects or reconnects. The server has then signed the session out, and the client doesn't hide that: calls on the session throw the server's error (`SurrealError.isTokenExpired` tells an expiry from other refusals) until you call `signin`, `signup`, `authenticate`, `invalidate` or `reset` on it, and its live streams finish.
 
 `SurrealSession` conforms to the same `SurrealQueryable`/`SurrealLiveQueryable` protocols as `SurrealClient`, so every query, CRUD, and live-query method shown elsewhere in this README works identically on a session.
 
@@ -371,6 +461,9 @@ let updated = try await client.update(
     where: Person.Fields.name == "Ada"
 )
 
+// The predicate is required. To replace every record in the table, say so:
+let all = try await client.updateAll(Person.self, content: Person(id: nil, name: "Ada", age: 31))
+
 // Update a specific record
 let id = SurrealRecordID(table: "person", id: .string("ada"))
 let record: Person? = try await client.update(
@@ -395,10 +488,65 @@ let upserted = try await client.upsert(
 // Delete matching records
 let deleted = try await client.delete(Person.self, where: Person.Fields.age < 18)
 
+// The predicate is required. To delete every record in the table, say so:
+_ = try await client.deleteAll(Person.self)
+
 // Delete a specific record
 let id = SurrealRecordID(table: "person", id: .string("ada"))
 let record: Person? = try await client.delete(recordID: id, as: Person.self)
 ```
+
+### Insert
+
+```swift
+// Several records in one statement
+let people = try await client.insert([ada, grace])
+
+// Edges into a relation table; each needs `in` and `out`
+let edges = try await client.insertRelation([Knows(from: adaID, to: graceID, since: 1843)])
+```
+
+### Merge and Patch
+
+`merge` changes only the fields you pass. Use a dictionary or a type holding just those fields. A `nil` optional property is left out of the encoded value, so that field keeps its value; to clear a field, pass `SurrealValue.null` for it (`["nickname": SurrealValue.null]`).
+
+```swift
+let id = SurrealRecordID(table: "person", id: .string("ada"))
+let updated = try await client.merge(recordID: id, with: ["age": SurrealValue.int(37)], as: Person.self)
+
+// Every matching record
+try await client.merge(Person.self, with: ["active": true], where: Person.Fields.age >= 18)
+```
+
+`patch` applies [JSON Patch](https://datatracker.ietf.org/doc/html/rfc6902) operations. If any operation fails, including a `test`, the record is left as it was.
+
+```swift
+try await client.patch(recordID: id, [
+    .test(path: "/name", value: .string("Ada")),
+    .replace(path: "/age", value: .int(37)),
+], as: Person.self)
+```
+
+### Relate
+
+```swift
+let edge = try await client.relate(adaID, "knows", graceID, content: .object(["since": .int(1843)]), as: Knows.self)
+
+// From each record in one list to each in the other
+try await client.relate([adaID], "knows", [graceID, alanID], as: Knows.self)
+```
+
+### Record ranges
+
+A `SurrealRecordRange` selects the records of a table whose ids fall in a range. Swift ranges of `Int64` convert directly; for other key types, build the bounds yourself.
+
+```swift
+let firstTen = try await client.select(range: SurrealRecordRange(table: "log", range: SurrealRange(1...10)), as: LogEntry.self)
+try await client.merge(range: SurrealRecordRange(table: "log", range: SurrealRange(11...)), with: ["archived": true], as: LogEntry.self)
+try await client.delete(range: SurrealRecordRange(table: "log", range: SurrealRange(..<1)), as: LogEntry.self)
+```
+
+All of these are also available on sessions and interactive transactions.
 
 ---
 
@@ -442,8 +590,12 @@ let upsertQuery  = #upsert(Person.self)
 let deleteQuery  = #delete(Person.self, where: Person.Fields.age < 18)
 let liveQuery    = #live(Person.self)
 
-let people = try await client.query(selectQuery)
+let people = try await client.query(selectQuery)[0]
 ```
+
+`query(_:)` returns one result per statement, in order, so the records of a single `SELECT` are its first result. The macros build a `SurrealQuery<[Person]>`: each statement returns an array of records.
+
+`#create`, `#update` and `#upsert` write the record from the `$content` parameter, or the name given as `contentBinding:`, which you bind when you send the query.
 
 ---
 
@@ -458,14 +610,14 @@ let query = SurrealDSL.select(
     limit: 50,
     start: 0
 )
-let people = try await client.query(query)
+let people = try await client.query(query)[0]
 
 let createQuery = SurrealDSL.create(
     Person.self,
     contentBinding: "content",
     bindings: ["content": try .fromEncodable(newPerson)]
 )
-let created = try await client.query(createQuery)
+let created = try await client.query(createQuery)[0]
 ```
 
 ---
@@ -496,11 +648,36 @@ for await event in stream {
 }
 ```
 
-Cancel the stream by killing the live query:
+To stop listening, cancel the task iterating the stream, or let go of every reference to the stream: either ends it, and the SDK then kills the live query on the server. `break` on its own isn't enough while something still holds the stream. You can also kill it yourself with `client.kill(liveQueryID: event.queryID)`.
+
+Like any `AsyncStream`, the stream hands each event to one iterator. Iterate it from one task: two tasks iterating the same stream would each get only some of the events. To handle the events in several places, iterate once and pass each event on.
+
+If the WebSocket drops and reconnects, the client re-issues every live query it started with `live(_:)` and keeps the same stream going. Notifications sent while the connection was down are lost, and the server gives the re-issued query a new id, so `event.queryID` changes. If the reconnect fails for good, the streams finish.
+
+A stream also finishes, without a `.killed` event, when a notification arrives that the SDK can't decode, such as one for a record holding a kind of value added by a server newer than the SDK. Nothing is delivered in that record's place, the live query is killed on the server, and the connection and its other streams carry on.
+
+#### Diffs
+
+`SurrealDSL.liveDiff` streams the change to each record as patch operations instead of the whole record:
 
 ```swift
-// Capture the queryID from the first event, then:
-try await client.kill(liveQueryID: event.queryID)
+let changes = try await client.live(SurrealDSL.liveDiff(Person.self))
+for await event in changes {
+    for operation in event.decoded ?? [] {
+        print(operation)  // .replace(path: "/age", value: .int(37)), ...
+    }
+}
+```
+
+String fields change by `.change(path:value:)`, which carries a diff-match-patch text diff.
+
+#### Attaching to a running live query
+
+`liveOf` streams the notifications for a live query started some other way, such as a raw `LIVE SELECT`. Notifications that arrived before you attached are delivered first (up to 256 per query). The SDK doesn't know that query, so it can't re-issue it after a reconnect; the stream finishes instead.
+
+```swift
+guard case .uuid(let id)? = try await client.queryRaw("LIVE SELECT * FROM person WHERE age > 18;").first?.result else { return }
+let stream = try await client.liveOf(id, as: Person.self)
 ```
 
 ---
@@ -529,7 +706,9 @@ for row in results {
 
 ## Transactions
 
-`transaction { tx in … }` bundles multiple statements into a single `BEGIN; … COMMIT;` query call. SurrealDB cancels the transaction server-side if any statement fails.
+`transaction { tx in … }` bundles multiple statements into a single `BEGIN; … COMMIT;` query call and returns one result per statement. If any statement fails, SurrealDB cancels the transaction and the call throws that statement's error as `SurrealError.serverError`, whose `serverErrorKind` says what went wrong.
+
+The statements can't hold a `BEGIN`, `COMMIT` or `CANCEL` of their own, nor a `RETURN` with statements after it, which would end the transaction early and commit it without them. The client refuses those with `SurrealError.invalidQuery` before sending anything.
 
 ```swift
 let results = try await client.transaction { tx in
@@ -544,12 +723,12 @@ let results = try await client.transaction { tx in
 }
 ```
 
-Typed `SurrealQuery<T>` values (including those produced by the macros and DSL) can be appended directly:
+Typed `SurrealQuery<T>` values (including those produced by the macros and DSL) can be appended directly, with their bindings. Bind the content of `#create`, `#update` and `#upsert` as you append them:
 
 ```swift
 try await client.transaction { tx in
-    tx.append(#create(Person.self))
-    tx.append(#update(Person.self, where: Person.Fields.name == "Ada"))
+    tx.append(#delete(Person.self, where: Person.Fields.age < 18))
+    tx.append(#create(Person.self).sql, bindings: ["content": try .fromEncodable(Person(id: nil, name: "Ada", age: 30))])
 }
 ```
 
@@ -559,11 +738,85 @@ To abort before flushing, simply throw from the closure; no `BEGIN` is sent.
 
 ```swift
 try await client.transaction { tx in
-    tx.append(#create(Person.self))
+    tx.append(#delete(Person.self, where: Person.Fields.age < 18))
     if shouldAbort { throw MyError.cancelled } // nothing is sent to the server
-    tx.append(#update(Person.self))
+    tx.append(#select(Person.self))
 }
 ```
+
+### Interactive transactions
+
+Over WebSocket you can also hold a transaction open on the server and send statements into it one call at a time, reading results before deciding what to do next. Nothing it writes is visible outside it until it commits.
+
+```swift
+let tx = try await client.beginTransaction()
+let from = try await tx.select(recordID: SurrealRecordID(table: "account", id: .string("ada")), as: Account.self)
+if let from, from.balance >= 10 {
+    _ = try await tx.queryRaw("UPDATE account:ada SET balance -= 10; UPDATE account:bob SET balance += 10;")
+    try await tx.commit()
+} else {
+    try await tx.cancel()
+}
+```
+
+`withTransaction` commits when the closure returns and cancels when it throws:
+
+```swift
+try await client.withTransaction { tx in
+    _ = try await tx.create(Account(name: "ada", balance: 10))
+    _ = try await tx.create(Account(name: "bob", balance: 0))
+}
+```
+
+Sessions have their own: `session.beginTransaction()`. The server doesn't allow interactive transactions over HTTP, so there `beginTransaction()` throws `SurrealError.unsupportedFeature`. A transaction lives on the connection: if it drops, the transaction is gone and further calls on it throw.
+
+---
+
+## Functions and APIs
+
+`run` calls a server-side function by name:
+
+```swift
+let length = try await client.run("string::len", arguments: [.string("abcd")])  // .int(4)
+let greeting = try await client.run("fn::greet", arguments: [.string("Ada")], as: String.self)
+```
+
+`api` calls an endpoint defined with `DEFINE API` on the selected database. It goes through the server's HTTP `/api` route whichever transport the client uses, as the client's session, so it needs no permission to run queries. The endpoint gets the body as bytes and must return bytes or text, so an endpoint that reads or writes structured values does so with the `api::req::body` and `api::res::body` middleware. The client sends the body as CBOR, unless `headers` give another `Content-Type`: JSON, or a string or bytes sent as they are. It reads the response body by its `Content-Type`: CBOR, JSON, text, or bytes for anything else.
+
+```swift
+// DEFINE API "/users/:id" FOR post
+//     MIDDLEWARE api::req::body("cbor"), api::res::body("cbor")
+//     THEN { ... };
+let response = try await client.api(
+    "/users/ada",
+    method: .post,
+    body: .object(["name": .string("Ada")]),
+    headers: ["x-request-source": "app"],
+    query: ["verbose": "true"]
+)
+response.status                         // 201
+let user = try response.body(as: User.self)
+```
+
+Every status is returned rather than thrown, including 404 for a path or method with no endpoint, and a redirect is returned rather than followed.
+
+---
+
+## Import and Export
+
+Both use the server's HTTP routes, whichever transport the client uses, and act on the selected namespace and database with the client's credentials.
+
+```swift
+// Everything, as SurrealQL
+let dump = try await client.export()
+
+// Or a selection
+let users = try await client.export(SurrealExportOptions(tables: .only(["user"]), functions: false))
+
+try await other.import(dump)
+```
+
+An import must start with `OPTION IMPORT;`, as exports do. It isn't transactional: if some statements fail, the rest still apply, and `import` throws `SurrealError.importFailed` with the failures.
 
 ---
 
@@ -583,6 +836,9 @@ let v: SurrealValue = .object(["name": .string("Ada"), "age": .int(30)])
 let v: SurrealValue = .uuid(UUID())
 let v: SurrealValue = .datetime(Date())
 let v: SurrealValue = .recordID(SurrealRecordID(table: "person", id: .string("ada")))
+let v: SurrealValue = .file(SurrealFileRef(bucket: "docs", key: "/report.pdf"))  // f"docs:/report.pdf"
+let v: SurrealValue = .sized(.u8(5))  // 5u8, SurrealDB 4.0 (see cbor.2 above)
+let v: SurrealValue = .date(daysSinceEpoch: 19_782)  // 2024-02-29, SurrealDB 4.0 (see cbor.2 above)
 
 // Convert any Encodable to SurrealValue
 let value = try SurrealValue.fromEncodable(myStruct)
@@ -590,6 +846,8 @@ let value = try SurrealValue.fromEncodable(myStruct)
 // Decode a SurrealValue back to a Swift type
 let person = try value.decode(Person.self)
 ```
+
+`SurrealFileRef` fields in your models encode and decode as file values. Define a bucket with `DEFINE BUCKET`. Before SurrealDB 4.0, files are an experimental server feature: start the server with `--allow-experimental files` (or `SURREAL_CAPS_ALLOW_EXPERIMENTAL=files`). 4.0 has them without the flag, and refuses to start when it is given.
 
 ---
 
@@ -601,18 +859,24 @@ Applies to both HTTP and WebSocket clients:
 
 ```swift
 SurrealClientOptions(
-    requestTimeout: 20,   // seconds, default 20
-    pingInterval: 30      // seconds, default 30
+    requestTimeout: 0,         // seconds, default 0: no limit
+    pingInterval: 30,          // seconds, default 30
+    pongTimeout: 10,           // seconds, default 10: how long a ping, or the connect, waits for the server
+    checkServerVersion: true,  // default true
+    negotiatesCBOR2: true      // default true: ask for cbor.2, fall back to cbor
 )
 ```
+
+`requestTimeout` only stops the client waiting. The server isn't told, and may still apply a write that timed out, so check before sending it again. To have the server stop a query, use SurrealQL's `TIMEOUT` clause.
 
 ### `SurrealWebSocketOptions`
 
 ```swift
 SurrealWebSocketOptions(
     reconnectEnabled: true,       // default true
-    maxReconnectAttempts: 8,      // default 8
-    reconnectBaseDelay: 0.5       // seconds, default 0.5
+    maxReconnectAttempts: -1,     // default -1: no limit
+    reconnectBaseDelay: 0.5,      // seconds, default 0.5
+    reconnectMaxDelay: 30         // seconds, default 30
 )
 ```
 
@@ -658,6 +922,8 @@ The client is `Sendable` and built on Swift `async/await`. The underlying `Agent
 The surface is grouped into `documents` (Layer 0 knowledge), `memory` (retrieval, sessions, entities, facts, lifecycle, traces), and governance (`scopes`, `principals`, `keys`). The most common operations are also exposed directly on the client as `remember`, `recall`, `rememberMany`, `forget`, and `chat`.
 
 Every method accepts an optional `onBehalfOf:` argument that performs the request as another principal (sent as the `X-Spectron-On-Behalf-Of` header), subject to your key's delegation grants. Writes to `remember` / `rememberMany` carry an `Idempotency-Key` derived from the request, so a retried write is deduplicated server-side rather than applied twice.
+
+List calls return one page: its rows and a `page` block. Pass `page.nextCursor` back as `cursor` for the next page; it is absent on the last one. `page.totalSize` is filled in when you pass `count: true`. To get every row, call `listAll` (`allChunks` for a document's chunks, `allTurns` for a session, `auditAll` for the audit log), which follows the cursors to the end.
 
 ### Documents
 
@@ -852,7 +1118,7 @@ _ = try await memory.health()
 
 ### Errors
 
-All failures throw `AgentMemoryError`, a single struct carrying `status`, `title`, `detail`, and `retryAfter` (plus `typeURI`, `instance`, and `extensions` for forward compatibility). The end-user API returns errors as `{ "message": "..." }`, which is surfaced as `title`. The `kind` field maps the HTTP status to one of `.base`, `.auth`, `.scope`, `.notFound`, `.validation`, `.rateLimit`, or `.server`.
+All failures throw `AgentMemoryError`, a single struct carrying `status`, `title`, `detail`, and `retryAfter` (plus `typeURI`, `instance`, and `extensions` for forward compatibility). The end-user API returns errors as `{ "message": "..." }`, which is surfaced as `title`. The `kind` field maps the HTTP status to one of `.base`, `.auth`, `.scope`, `.notFound`, `.validation`, `.rateLimit`, or `.server`. A failure the server reports part-way through `chatStream` ends the stream with kind `.stream` (status 0).
 
 ```swift
 do {
@@ -875,7 +1141,7 @@ do {
 
 ### Retries, timeouts, scope
 
-`GET` requests retry on connection errors and 5xx responses with backoff 250ms, 500ms, 1s (up to `maxRetries`, default 3). Writes are not retried, except `remember` / `rememberMany`, which carry an `Idempotency-Key` and so are retried safely. Default request timeout is 30 seconds, overridable on the `AgentMemory` initialiser.
+`GET` requests, and the reads sent as `POST` (`recall`, `query`, `context`, a session's `context`, `documents.query` and `documents.keywords.search`), retry on connection errors and 5xx responses with backoff 250ms, 500ms, 1s (up to `maxRetries`, default 3). Writes are not retried, except `remember` / `rememberMany`, which carry an `Idempotency-Key` and so are retried safely. Default request timeout is 30 seconds, overridable on the `AgentMemory` initialiser. A request that runs out of time is not retried: it throws an `AgentMemoryError` titled "Request timed out" (status 0). Cancelling the task that awaits a request throws `CancellationError` and ends any retries.
 
 Scope identifies the memory region a write targets. On requests that accept it (`remember`, `rememberMany`, `chat`, `sessions.create`, `documents.upload`), the `scope:` argument is a `Scope` value in disjunctive normal form: an OR of AND-clauses. A bare string is a single-path clause, a flat list is an OR of clauses, and a nested array is a single AND-clause, so the forms mix freely. All forms normalise to an ordered, de-duplicated list of clauses with empty paths and empty clauses dropped; omitting it uses the key's default write region. Note that a flat list of two or more paths means OR, not AND. To require several paths together, nest them in one clause.
 
@@ -927,6 +1193,19 @@ Integration environment variables:
 | `SURREALDB_USER` | _(unset)_ | If unset, sign-in is skipped. |
 | `SURREALDB_PASSWORD` | _(unset)_ | If unset, sign-in is skipped. |
 | `SURREALDB_AUTH_LEVEL` | `root` | One of `root`, `namespace` / `ns`, `database` / `db`. |
+
+`./scripts/test-integration.sh` starts a server and runs every `integration_` test against it. Set `SURREALDB_BIN` to test a particular `surreal` binary (this runs it locally even when Docker is available), or `SURREALDB_IMAGE_TAG` to choose the Docker image. CI runs the suite against SurrealDB 3.3.4, 4.0.2 and the nightly build. Tests that need `cbor.2` skip when the server doesn't negotiate it.
+
+### Conformance
+
+The CBOR codec is checked against the shared test vectors and scenarios in [surrealdb-protocol](https://github.com/surrealdb/surrealdb-protocol), pinned to release v0.14.0 by its commit. Nothing from that repository is copied here: a script checks out that commit into `.build/surrealdb-protocol`.
+
+```sh
+./scripts/fetch-surrealdb-protocol.sh   # then `swift test` runs the CBOR vectors too
+./scripts/test-conformance.sh           # the scenarios; needs bun and a surreal binary (SURREAL_BIN)
+```
+
+`test-conformance.sh` builds `Conformance/Driver`, which answers the runner's JSON-lines protocol through this SDK's public API, and fails on any failure not listed in `Conformance/known-failures.txt`. The driver speaks plain `cbor` unless `SURREALDB_CONFORMANCE_CBOR2=1` has it offer `cbor.2`, as a client does by default. CI runs the scenarios both ways against SurrealDB 3.3.4, 4.0.2 and the nightly build.
 
 ---
 

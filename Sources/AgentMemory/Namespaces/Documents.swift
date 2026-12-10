@@ -25,7 +25,7 @@ public struct DocumentsNamespace: Sendable {
         onBehalfOf: String? = nil
     ) async throws -> UploadResponse {
         let (data, filename, mime) = try file.read()
-        let metadata = UploadMetadata(title: title, source: source, mimeType: mime, scopes: scopeMetadata(scope))
+        let metadata = UploadMetadata(title: title, source: source, scopes: scopeMetadata(scope))
         var form = MultipartForm()
         try appendMetadata(metadata, to: &form)
         form.appendFile("file", filename: filename, mimeType: mime, data: data)
@@ -50,7 +50,7 @@ public struct DocumentsNamespace: Sendable {
         onBehalfOf: String? = nil
     ) async throws -> UploadResponse {
         let (data, filename, mime) = try file.read()
-        let metadata = UploadMetadata(title: title, source: source, mimeType: mime, scopes: scopeMetadata(scope))
+        let metadata = UploadMetadata(title: title, source: source, scopes: scopeMetadata(scope))
         var form = MultipartForm()
         try appendMetadata(metadata, to: &form)
         form.appendFile("file", filename: filename, mimeType: mime, data: data)
@@ -98,8 +98,25 @@ public struct DocumentsNamespace: Sendable {
         )
     }
 
-    public func chunks(_ documentId: String, page: Int? = nil, pageSize: Int? = nil, onBehalfOf: String? = nil) async throws -> ChunkPage {
-        let q = QueryItems.from([("page", page), ("page_size", pageSize)])
+    /// Lists one page of a document's chunks, in document order. Page with
+    /// `limit` and `cursor`; `page` and `pageSize` are the older offset form,
+    /// which the server refuses alongside `cursor`.
+    public func chunks(
+        _ documentId: String,
+        limit: Int? = nil,
+        cursor: String? = nil,
+        count: Bool? = nil,
+        page: Int? = nil,
+        pageSize: Int? = nil,
+        onBehalfOf: String? = nil
+    ) async throws -> ChunkPage {
+        let q = QueryItems.from([
+            ("limit", limit),
+            ("cursor", cursor),
+            ("count", count),
+            ("page", page),
+            ("pageSize", pageSize)
+        ])
         return try await transport.get(
             "\(base)/\(AgentMemoryTransport.quotePath(documentId))/chunks",
             query: q,
@@ -108,26 +125,54 @@ public struct DocumentsNamespace: Sendable {
         )
     }
 
+    /// Every chunk of a document, following `page.nextCursor` to the last page.
+    public func allChunks(_ documentId: String, limit: Int? = nil, onBehalfOf: String? = nil) async throws -> [Chunk] {
+        try await collectPages("chunks", rows: \.chunks) { cursor in
+            try await chunks(documentId, limit: limit, cursor: cursor, onBehalfOf: onBehalfOf)
+        }
+    }
+
     public func keywordsFor(_ documentId: String, onBehalfOf: String? = nil) async throws -> [DocumentKeyword] {
         let path = "\(base)/\(AgentMemoryTransport.quotePath(documentId))/keywords"
         let resp = try await transport.get(path, extraHeaders: delegationHeaders(onBehalfOf), as: DocumentKeywordsResponse.self)
         return resp.keywords
     }
 
+    /// Lists one page of documents. Page with `limit` and `cursor`; `page` and
+    /// `pageSize` are the older offset form, which the server refuses
+    /// alongside `cursor`.
     public func list(
         status: DocumentStatus? = nil,
         mimeType: String? = nil,
+        limit: Int? = nil,
+        cursor: String? = nil,
+        count: Bool? = nil,
         page: Int? = nil,
         pageSize: Int? = nil,
         onBehalfOf: String? = nil
     ) async throws -> DocumentPage {
         let q = QueryItems.from([
             ("status", status?.rawValue),
-            ("mime_type", mimeType),
+            ("mimeType", mimeType),
+            ("limit", limit),
+            ("cursor", cursor),
+            ("count", count),
             ("page", page),
-            ("page_size", pageSize)
+            ("pageSize", pageSize)
         ])
         return try await transport.get(base, query: q, extraHeaders: delegationHeaders(onBehalfOf), as: DocumentPage.self)
+    }
+
+    /// Every matching document, following `page.nextCursor` to the last page.
+    public func listAll(
+        status: DocumentStatus? = nil,
+        mimeType: String? = nil,
+        limit: Int? = nil,
+        onBehalfOf: String? = nil
+    ) async throws -> [Document] {
+        try await collectPages("documents", rows: \.documents) { cursor in
+            try await list(status: status, mimeType: mimeType, limit: limit, cursor: cursor, onBehalfOf: onBehalfOf)
+        }
     }
 
     public func delete(_ documentId: String, onBehalfOf: String? = nil) async throws {
@@ -177,7 +222,8 @@ public struct DocumentsNamespace: Sendable {
             method: "POST",
             path: "\(base)/query",
             jsonBody: data,
-            extraHeaders: delegationHeaders(onBehalfOf)
+            extraHeaders: delegationHeaders(onBehalfOf),
+            idempotent: true
         )
         return try await transport.decode(QueryResponse.self, from: respData)
     }
@@ -205,10 +251,16 @@ public struct KeywordsNamespace: Sendable {
         self.base = "\(Paths.endUserBase(contextId))/documents/keywords"
     }
 
+    /// Lists one page of keywords. Page with `limit` and `cursor`; `page` and
+    /// `pageSize` are the older offset form, which the server refuses
+    /// alongside `cursor`.
     public func list(
         q: String? = nil,
         minDocumentCount: Int? = nil,
         sort: String? = nil,
+        limit: Int? = nil,
+        cursor: String? = nil,
+        count: Bool? = nil,
         page: Int? = nil,
         pageSize: Int? = nil,
         onBehalfOf: String? = nil
@@ -217,10 +269,26 @@ public struct KeywordsNamespace: Sendable {
             ("q", q),
             ("minDocumentCount", minDocumentCount),
             ("sort", sort),
+            ("limit", limit),
+            ("cursor", cursor),
+            ("count", count),
             ("page", page),
             ("pageSize", pageSize)
         ])
         return try await transport.get(base, query: qi, extraHeaders: delegationHeaders(onBehalfOf), as: KeywordPage.self)
+    }
+
+    /// Every matching keyword, following `page.nextCursor` to the last page.
+    public func listAll(
+        q: String? = nil,
+        minDocumentCount: Int? = nil,
+        sort: String? = nil,
+        limit: Int? = nil,
+        onBehalfOf: String? = nil
+    ) async throws -> [Keyword] {
+        try await collectPages("keywords", rows: \.keywords) { cursor in
+            try await list(q: q, minDocumentCount: minDocumentCount, sort: sort, limit: limit, cursor: cursor, onBehalfOf: onBehalfOf)
+        }
     }
 
     public func search(_ query: String, k: Int? = nil, threshold: Double? = nil, onBehalfOf: String? = nil) async throws -> KeywordSearchResponse {
@@ -232,7 +300,8 @@ public struct KeywordsNamespace: Sendable {
             method: "POST",
             path: "\(base)/search",
             jsonBody: data,
-            extraHeaders: delegationHeaders(onBehalfOf)
+            extraHeaders: delegationHeaders(onBehalfOf),
+            idempotent: true
         )
         return try await transport.decode(KeywordSearchResponse.self, from: respData)
     }
