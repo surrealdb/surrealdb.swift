@@ -419,3 +419,36 @@ func core_liveOfRejectsASecondStreamForTheSameQuery() async throws {
     _ = live
     _ = try await core.liveOf(UUID(), session: nil, as: SurrealValue.self)
 }
+
+@Test
+func integration_liveQueriesRestartInTheDatabaseTheyStartedIn() async throws {
+    guard IntegrationEnv.canProxy else { return }
+
+    let proxy = TCPProxy(upstream: IntegrationEnv.host)
+    try await proxy.start()
+    defer { proxy.shutdown() }
+    let client = try await integrationClient("ws://127.0.0.1:\(proxy.port)", websocketOptions: .init(reconnectBaseDelay: 0.05))
+    defer { Task { await client.close() } }
+    _ = try await client.queryRaw("DEFINE TABLE note SCHEMALESS;")
+    guard case .string(let started)? = try await client.queryRaw("RETURN session::db();").first?.result else {
+        Issue.record("Expected the selected database")
+        return
+    }
+    let live = Collected(try await client.live(SurrealDSL.live(Note.self)))
+    defer { live.cancel() }
+
+    // The session is elsewhere when the connection drops.
+    let elsewhere = started + "_elsewhere"
+    try await client.use(namespace: IntegrationEnv.namespace, database: elsewhere)
+    proxy.dropConnections()
+    #expect(await eventually { (try? await client.queryRaw("RETURN 1;").first?.result) == .int(1) })
+
+    // Re-issuing the query left the session where it was...
+    #expect(try await client.queryRaw("RETURN session::db();").first?.result == .string(elsewhere))
+    // ...and the query still watches the database it started in.
+    try await client.use(namespace: IntegrationEnv.namespace, database: started)
+    _ = try await client.create(Note(id: nil, text: "after", n: 1))
+    #expect(await eventually { live.snapshot.count == 1 })
+    #expect(live.snapshot.map { $0.decoded?.text } == ["after"])
+    #expect(!live.isFinished)
+}

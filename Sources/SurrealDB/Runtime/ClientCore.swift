@@ -967,7 +967,8 @@ extension SurrealClientCore {
         // The server captures session variables when the query registers.
         // Keep their values now, so a re-issue after a reconnect filters the
         // same way even if they've changed since.
-        let captured = try sessionContext(for: session).variables.merging(query.bindings) { _, explicit in explicit }
+        let context = try sessionContext(for: session)
+        let captured = context.variables.merging(query.bindings) { _, explicit in explicit }
         // Registered from a task of its own: if the caller is cancelled after
         // the server has registered the query, its id still comes back, and
         // the query is killed rather than left running.
@@ -978,7 +979,11 @@ extension SurrealClientCore {
             _ = await Task { try? await self.kill(liveQueryID: queryID, session: session) }.value
             throw CancellationError()
         }
-        let subscription = LiveSubscription(query: LiveSubscription.Query(sql: query.sql, bindings: captured), session: session, serverID: queryID)
+        let subscription = LiveSubscription(
+            query: LiveSubscription.Query(sql: query.sql, bindings: captured, namespace: context.namespace, database: context.database),
+            session: session,
+            serverID: queryID
+        )
         return await stream(for: subscription, engine: liveEngine, as: T.self)
     }
 
@@ -1090,7 +1095,8 @@ extension SurrealClientCore {
                 if let refusal = refusedTokens[subscription.session] {
                     throw SurrealError.serverError(refusal)
                 }
-                newID = try await registerLiveQuery(sql: query.sql, bindings: query.bindings, session: subscription.session, gated: false)
+                let sql = query.statement(in: try sessionContext(for: subscription.session))
+                newID = try await registerLiveQuery(sql: sql, bindings: query.bindings, session: subscription.session, gated: false)
             } catch let error where Self.isTransportFailure(error) {
                 // The connection dropped again. Keep the stream: the next
                 // reconnect re-issues it.
@@ -1135,14 +1141,15 @@ extension SurrealClientCore {
         }
         let results = try RPCWire.decodeQueryResults(from: response)
 
-        guard let first = results.first else {
+        // The last statement's: a re-issue can select a database first.
+        guard let last = results.last else {
             throw SurrealError.invalidResponse("Expected live query registration result.")
         }
-        if let cause = Self.rootCause(of: [first]) {
+        if let cause = Self.rootCause(of: results) {
             throw cause
         }
 
-        let candidate = first.result
+        let candidate = last.result
         switch candidate {
         case .uuid(let uuid):
             return uuid
@@ -1172,6 +1179,20 @@ struct LiveSubscription: Sendable {
     struct Query: Sendable {
         let sql: String
         let bindings: [String: SurrealValue]
+        /// What its session had selected when it started. The server runs a
+        /// live query there, whatever the session selects later.
+        let namespace: String?
+        let database: String?
+
+        /// The statement that re-issues it in a session with `current`
+        /// selected: in the namespace and database it started in. A `USE`
+        /// inside a query selects them for that query alone.
+        func statement(in current: SessionContext) -> String {
+            guard let namespace, let database,
+                  namespace != current.namespace || database != current.database
+            else { return sql }
+            return "USE NS \(SurrealQL.escapeIdent(namespace)) DB \(SurrealQL.escapeIdent(database)); \(sql)"
+        }
     }
 
     /// `nil` for streams attached with `liveOf`, which can't be re-issued.

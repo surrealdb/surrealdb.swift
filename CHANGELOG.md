@@ -53,6 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `SurrealQL.escapeIdent(_:)`, `SurrealQL.escapeFieldPath(_:)` and `SurrealQL.quote(_:)` for callers writing their own SurrealQL.
 
 ### Fixed
+- After a reconnect, a live query was re-issued in whatever namespace and database its session had selected by then, so once `use()` had moved the session, the query watched another database's table, or failed there and its stream finished. It is now re-issued where it started, and the session keeps its own selection.
 - A live notification that couldn't be decoded, arriving before its stream was open (just after `live(_:)` registered, or before `liveOf`), was dropped with the ones before it, and the stream then carried on as if nothing were missing. The stream now gets the notifications that came before it and finishes, as it does when one arrives with the stream open.
 - A SurrealDB 4.0 `bigdecimal` didn't decode into a `Decimal` property. It now does when `Decimal` holds it exactly; a value with more than 38 significant digits, which `Decimal` would cut short without a word, throws a `DecodingError` instead, as text decoded into `Decimal` does.
 - `delete(recordID:as:)`, `delete(_:where:)`, `deleteAll(_:)` and `SurrealDSL.delete` (`#delete`) returned no records, since a `DELETE` returns nothing unless asked. They now return the deleted records as they were, as `delete(range:as:)` and the JavaScript SDK do.
