@@ -133,6 +133,75 @@ extension SurrealValue {
         return String(repeating: "0", count: max(0, width - text.count)) + text
     }
 
+    /// A datetime as RFC 3339 in UTC, as the server writes it (see
+    /// `dateText` and `timeText`), to the microsecond: the most a `Date`
+    /// holds near the present.
+    package static func iso8601Fractional(_ date: Date) -> String {
+        let sinceReference = date.timeIntervalSinceReferenceDate
+        var whole = sinceReference.rounded(.down)
+        var micros = ((sinceReference - whole) * 1_000_000).rounded()
+        if micros == 1_000_000 {
+            whole += 1
+            micros = 0
+        }
+        // Millions of years out there's no calendar date to write.
+        guard let seconds = Int64(exactly: whole), seconds.magnitude < 1 << 52 else { return "\(date)" }
+        var (days, rest) = (seconds + 978_307_200).quotientAndRemainder(dividingBy: 86_400)
+        if rest < 0 {
+            days -= 1
+            rest += 86_400
+        }
+        return dateText(days: days) + "T" + timeText(seconds: UInt64(rest), nanoseconds: UInt64(micros) * 1_000) + "Z"
+    }
+
+    /// Reads RFC 3339 as the server writes and reads it: a year of four to
+    /// six digits, signed or not, `T`, `t` or a space before the time, any
+    /// number of fractional digits, and `Z` or an offset. `nil` otherwise.
+    package static func parseISO8601(_ text: String) -> Date? {
+        let bytes = Array(text.utf8)
+        var at = 0
+        func number(_ length: ClosedRange<Int>) -> Int64? {
+            let start = at
+            var value: Int64 = 0
+            while at < bytes.count, at - start < length.upperBound, (48...57).contains(bytes[at]) {
+                value = value * 10 + Int64(bytes[at] - 48)
+                at += 1
+            }
+            return length.contains(at - start) ? value : nil
+        }
+        func skip(_ allowed: String) -> Bool {
+            guard at < bytes.count, allowed.utf8.contains(bytes[at]) else { return false }
+            at += 1
+            return true
+        }
+
+        let negative = text.hasPrefix("-")
+        _ = skip("+-")
+        guard let year = number(4...6), skip("-"), let month = number(2...2), skip("-"), let day = number(2...2),
+              skip("Tt "), let hour = number(2...2), skip(":"), let minute = number(2...2), skip(":"), let second = number(2...2),
+              (1...12).contains(month), hour < 24, minute < 60, second < 60
+        else { return nil }
+        var fraction = 0.0
+        if skip(".") {
+            let start = at
+            while at < bytes.count, (48...57).contains(bytes[at]) { at += 1 }
+            guard at > start, let value = Double("0." + String(decoding: bytes[start..<at], as: UTF8.self)) else { return nil }
+            fraction = value
+        }
+        var offset: Int64 = 0
+        if !skip("Zz") {
+            let sign: Int64 = text.utf8.dropFirst(at).first == UInt8(ascii: "-") ? -1 : 1
+            guard skip("+-"), let hours = number(2...2), skip(":"), let minutes = number(2...2), hours < 24, minutes < 60 else { return nil }
+            offset = sign * (hours * 3_600 + minutes * 60)
+        }
+        let signedYear = negative ? -year : year
+        let days = daysFromCivil(year: signedYear, month: month, day: day)
+        // The 31st of a shorter month counts on into the next.
+        guard at == bytes.count, civilFromDays(days) == (signedYear, month, day) else { return nil }
+        let seconds = days * 86_400 + hour * 3_600 + minute * 60 + second - offset
+        return Date(timeIntervalSinceReferenceDate: Double(seconds - 978_307_200) + fraction)
+    }
+
     // Howard Hinnant's day counts for the proleptic Gregorian calendar, which
     // Foundation's calendars don't offer for years this far out.
 

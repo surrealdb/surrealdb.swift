@@ -131,7 +131,7 @@ func injection_theJSONWireWritesWhatJSONCantCarryInline() throws {
     let request = RPCRequest(id: "1", method: "query", params: [.string("RETURN [$n, $b, $d, $r, $s, '$n'];"), .object(variables)], session: nil, txn: nil)
     let json = try JSONSerialization.jsonObject(with: JSONRPCCodec.encode(request)) as? [String: Any]
     let sql = (json?["params"] as? [Any])?.first as? String
-    #expect(sql == #"RETURN [NONE, encoding::base64::decode("/w=="), [d"1970-01-01T00:00:00.000Z"], `select`:1.., $s, '$n'];"#)
+    #expect(sql == #"RETURN [NONE, encoding::base64::decode("/w=="), [d"1970-01-01T00:00:00Z"], `select`:1.., $s, '$n'];"#)
 }
 
 @Test

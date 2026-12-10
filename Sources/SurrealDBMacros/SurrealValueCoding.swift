@@ -793,11 +793,6 @@ extension SurrealValue {
         case .object: "object"
         }
     }
-
-    /// Parses RFC 3339 with or without fractional seconds.
-    package static func parseISO8601(_ text: String) -> Date? {
-        ISO8601Formatters.shared.date(from: text)
-    }
 }
 
 /// Lets the decoder tell a double optional, whose inner `nil` is NULL.
