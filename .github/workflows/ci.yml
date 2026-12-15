@@ -4,7 +4,8 @@ on:
     pull_request:
     push:
         branches:
-            - "**"
+            - main
+            - "v**"
 
 permissions:
     contents: read
@@ -97,7 +98,6 @@ jobs:
         name: Integration Tests (SurrealDB ${{ matrix.surrealdb }})
         runs-on: macos-15
         needs: unit-tests
-        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/v') || startsWith(github.ref, 'refs/heads/version/')
         strategy:
             fail-fast: false
             matrix:
