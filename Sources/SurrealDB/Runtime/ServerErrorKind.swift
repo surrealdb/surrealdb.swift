@@ -74,7 +74,8 @@ extension ServerErrorKind {
         /// A concurrent transaction wrote to the same data. Safe to retry.
         case transactionConflict
 
-        /// Wire representation of a Rust `std::time::Duration` (`{ secs, nanos }`).
+        /// The timeout the server reports: whole seconds, and the
+        /// nanoseconds after them.
         public struct Duration: Sendable, Hashable {
             public let seconds: Int64
             public let nanoseconds: Int64
@@ -275,7 +276,7 @@ extension ServerErrorKind.Query: CustomStringConvertible {
     public var description: String {
         switch self {
         case .notExecuted: return "NotExecuted"
-        case .timedOut(let duration): return "TimedOut(\(duration.seconds)s)"
+        case .timedOut(let duration): return "TimedOut(\(duration.timeInterval)s)"
         case .cancelled: return "Cancelled"
         case .transactionConflict: return "TransactionConflict"
         }
@@ -472,10 +473,11 @@ extension ServerErrorKind.Query {
         case "Cancelled": self = .cancelled
         case "TransactionConflict": self = .transactionConflict
         case "TimedOut":
-            let durationValue = details?.wireObjectField("duration")
-            let seconds = durationValue?.wireIntField("secs") ?? 0
-            let nanoseconds = durationValue?.wireIntField("nanos") ?? 0
-            self = .timedOut(duration: Duration(seconds: seconds, nanoseconds: nanoseconds))
+            // A SurrealDB duration: tagged over CBOR, its text over JSON.
+            var duration = details?.wireObjectField("duration")
+            if case .string(let text)? = duration { duration = .duration(text) }
+            let (seconds, nanoseconds) = duration?.durationComponents ?? (0, 0)
+            self = .timedOut(duration: Duration(seconds: Int64(clamping: seconds), nanoseconds: Int64(nanoseconds)))
         default: return nil
         }
     }

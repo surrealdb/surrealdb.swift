@@ -13,33 +13,33 @@ public macro select<Model: SurrealModel & Decodable & Sendable>(
     where predicate: SurrealPredicate? = nil,
     limit: Int? = nil,
     start: Int? = nil
-) -> SurrealQuery<Model> = #externalMacro(module: "SurrealDBMacroPlugin", type: "SelectMacro")
+) -> SurrealQuery<[Model]> = #externalMacro(module: "SurrealDBMacroPlugin", type: "SelectMacro")
 
 @freestanding(expression)
 public macro create<Model: SurrealModel & Codable & Sendable>(
     _ model: Model.Type,
     contentBinding: String = "content"
-) -> SurrealQuery<Model> = #externalMacro(module: "SurrealDBMacroPlugin", type: "CreateMacro")
+) -> SurrealQuery<[Model]> = #externalMacro(module: "SurrealDBMacroPlugin", type: "CreateMacro")
 
 @freestanding(expression)
 public macro update<Model: SurrealModel & Decodable & Sendable>(
     _ model: Model.Type,
     where predicate: SurrealPredicate? = nil,
     contentBinding: String = "content"
-) -> SurrealQuery<Model> = #externalMacro(module: "SurrealDBMacroPlugin", type: "UpdateMacro")
+) -> SurrealQuery<[Model]> = #externalMacro(module: "SurrealDBMacroPlugin", type: "UpdateMacro")
 
 @freestanding(expression)
 public macro upsert<Model: SurrealModel & Decodable & Sendable>(
     _ model: Model.Type,
     where predicate: SurrealPredicate? = nil,
     contentBinding: String = "content"
-) -> SurrealQuery<Model> = #externalMacro(module: "SurrealDBMacroPlugin", type: "UpsertMacro")
+) -> SurrealQuery<[Model]> = #externalMacro(module: "SurrealDBMacroPlugin", type: "UpsertMacro")
 
 @freestanding(expression)
 public macro delete<Model: SurrealModel & Decodable & Sendable>(
     _ model: Model.Type,
     where predicate: SurrealPredicate? = nil
-) -> SurrealQuery<Model> = #externalMacro(module: "SurrealDBMacroPlugin", type: "DeleteMacro")
+) -> SurrealQuery<[Model]> = #externalMacro(module: "SurrealDBMacroPlugin", type: "DeleteMacro")
 
 @freestanding(expression)
 public macro live<Model: SurrealModel & Decodable & Sendable>(

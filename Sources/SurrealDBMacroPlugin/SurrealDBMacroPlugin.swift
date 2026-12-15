@@ -38,16 +38,16 @@ public enum SurrealModelMacro: MemberMacro, ExtensionMacro {
     ) throws -> [DeclSyntax] {
         guard case .argumentList(let arguments) = node.arguments,
               let firstArgument = arguments.first,
-              let tableLiteral = firstArgument.expression.as(StringLiteralExprSyntax.self),
-              tableLiteral.segments.count == 1,
-              case .stringSegment(let segment)? = tableLiteral.segments.first
+              // The string the literal stands for, its escapes decoded; nil
+              // when it has an interpolation.
+              let tableName = firstArgument.expression.as(StringLiteralExprSyntax.self)?.representedLiteralValue
         else {
             throw SurrealMacroError.message("@SurrealModel requires a single static table string literal.")
         }
 
-        let tableName = segment.content.text
         let typeName = try declarationTypeName(declaration)
 
+        let codingKeys = codingKeyNames(in: declaration)
         var fieldMembers: [DeclSyntax] = []
 
         for member in declaration.memberBlock.members {
@@ -63,10 +63,19 @@ public enum SurrealModelMacro: MemberMacro, ExtensionMacro {
                 guard let identifier = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text else {
                     continue
                 }
+                let property = unescaped(identifier)
+                let fieldName: String
+                if let codingKeys {
+                    // A property that CodingKeys leaves out is never stored.
+                    guard let key = codingKeys[property] else { continue }
+                    fieldName = key
+                } else {
+                    fieldName = property
+                }
 
                 let fieldType = binding.typeAnnotation?.type.trimmedDescription ?? "Any"
                 fieldMembers.append(
-                    "public static let \(raw: identifier) = SurrealField<\(raw: typeName), \(raw: fieldType)>(\(literal: identifier))"
+                    "public static let \(raw: identifier) = SurrealField<\(raw: typeName), \(raw: fieldType)>(\(literal: fieldName))"
                 )
             }
         }
@@ -100,6 +109,26 @@ public enum SurrealModelMacro: MemberMacro, ExtensionMacro {
         return [
             try ExtensionDeclSyntax("extension \(type.trimmed): SurrealModel {}")
         ]
+    }
+
+    /// The key that synthesized `Codable` stores each property under, from a
+    /// `CodingKeys` enum in the type's body, or nil when the body has none.
+    private static func codingKeyNames(in declaration: some DeclGroupSyntax) -> [String: String]? {
+        for member in declaration.memberBlock.members {
+            guard let keys = member.decl.as(EnumDeclSyntax.self), keys.name.text == "CodingKeys" else {
+                continue
+            }
+            var names: [String: String] = [:]
+            for caseMember in keys.memberBlock.members {
+                guard let cases = caseMember.decl.as(EnumCaseDeclSyntax.self) else { continue }
+                for element in cases.elements {
+                    let name = unescaped(element.name.text)
+                    names[name] = element.rawValue?.value.as(StringLiteralExprSyntax.self)?.representedLiteralValue ?? name
+                }
+            }
+            return names
+        }
+        return nil
     }
 
     private static func declarationTypeName(_ declaration: some DeclGroupSyntax) throws -> String {
@@ -174,6 +203,13 @@ private func expand(
         throw SurrealMacroError.message("#\(function) requires at least a model type argument.")
     }
 
-    let argumentList = node.arguments.map(\.description).joined(separator: ", ")
-    return "SurrealDSL.\(raw: function)(\(raw: argumentList))"
+    // The list's own text keeps each argument's label and the commas between them.
+    return "SurrealDSL.\(raw: function)(\(raw: node.arguments.trimmedDescription))"
+}
+
+/// An identifier without the backticks that let it be a keyword: `` `in` `` is the property `in`.
+private func unescaped(_ identifier: String) -> String {
+    identifier.hasPrefix("`") && identifier.hasSuffix("`") && identifier.count > 1
+        ? String(identifier.dropFirst().dropLast())
+        : identifier
 }

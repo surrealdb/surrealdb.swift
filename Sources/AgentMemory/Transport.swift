@@ -16,7 +16,10 @@ public protocol HTTPClient: Sendable {
 public extension HTTPClient {
     func lines(for request: URLRequest) async throws -> (AsyncThrowingStream<String, any Error>, URLResponse) {
         let (data, response) = try await data(for: request)
-        let pieces = String(decoding: data, as: UTF8.self).components(separatedBy: "\n")
+        var pieces = String(decoding: data, as: UTF8.self).components(separatedBy: "\n")
+        // What follows the last "\n" is a line only when it holds text; a body
+        // ending in "\n" has no blank line after its last line.
+        if pieces.last == "" { pieces.removeLast() }
         let stream = AsyncThrowingStream<String, any Error> { continuation in
             for piece in pieces { continuation.yield(piece) }
             continuation.finish()
@@ -36,9 +39,7 @@ extension URLSession: HTTPClient {
         let stream = AsyncThrowingStream<String, any Error> { continuation in
             let task = Task {
                 do {
-                    for try await line in bytes.lines {
-                        continuation.yield(line)
-                    }
+                    try await forEachLine(of: bytes) { continuation.yield($0) }
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)
@@ -95,7 +96,7 @@ public actor AgentMemoryTransport {
             self.sleeper = sleeper
         } else {
             self.sleeper = { seconds in
-                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                try? await Task.sleep(nanoseconds: Retry.nanoseconds(seconds))
             }
         }
     }
@@ -121,6 +122,8 @@ public actor AgentMemoryTransport {
         }
         if let query = query, !query.isEmpty {
             components.queryItems = query
+            // A server reads a bare `+` in a query as a space; `queryItems` leaves it unescaped.
+            components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         }
         guard let url = components.url else {
             throw AgentMemoryError(kind: .base, status: 0, title: "Invalid URL", detail: urlString)
@@ -169,8 +172,10 @@ public actor AgentMemoryTransport {
         var attempt = 0
         let schedule = Retry.backoffSchedule(maxRetries: maxRetries)
 
+        let requestTimeout = timeoutOverride ?? timeout
         while true {
-            var req = URLRequest(url: url, timeoutInterval: timeoutOverride ?? timeout)
+            try Task.checkCancellation()
+            var req = URLRequest(url: url, timeoutInterval: requestTimeout)
             req.httpMethod = methodUpper
             for (k, v) in allHeaders {
                 req.setValue(v, forHTTPHeaderField: k)
@@ -186,8 +191,16 @@ public actor AgentMemoryTransport {
             do {
                 (data, response) = try await client.data(for: req)
             } catch {
+                // A cancelled task is never retried: the request a retry would resend is the one being abandoned.
+                if Task.isCancelled || error is CancellationError {
+                    throw CancellationError()
+                }
+                // A request that ran out of time is not retried: each retry would wait as long again.
+                if (error as? URLError)?.code == .timedOut {
+                    throw AgentMemoryErrorFactory.timedOut(after: requestTimeout)
+                }
                 if Retry.shouldRetry(method: methodUpper, status: nil, attempt: attempt, maxRetries: maxRetries, idempotent: idempotent) {
-                    await sleeper(schedule[attempt])
+                    await sleeper(Retry.delay(schedule, attempt: attempt))
                     attempt += 1
                     continue
                 }
@@ -200,7 +213,7 @@ public actor AgentMemoryTransport {
             let status = http.statusCode
 
             if status >= 400 && Retry.shouldRetry(method: methodUpper, status: status, attempt: attempt, maxRetries: maxRetries, idempotent: idempotent) {
-                await sleeper(schedule[attempt])
+                await sleeper(Retry.delay(schedule, attempt: attempt))
                 attempt += 1
                 continue
             }
@@ -273,7 +286,9 @@ public actor AgentMemoryTransport {
     // MARK: - Server-Sent Events (streamed chat)
 
     /// POSTs a JSON body and parses the `text/event-stream` response into a
-    /// stream of `ChatChunk` frames. Streamed responses are not retried.
+    /// stream of `ChatChunk` frames. Streamed responses are not retried. The
+    /// stream ends after the frame marked done; a frame the body ends before
+    /// completing (no blank line after it) is dropped.
     public func streamSSE(
         path: String,
         jsonBody: Data,
@@ -315,12 +330,10 @@ public actor AgentMemoryTransport {
                 var parser = SSEParser()
                 do {
                     for try await line in lineStream {
-                        if let chunk = parser.consume(line) {
+                        if let chunk = try parser.consume(line) {
                             continuation.yield(chunk)
+                            if chunk.done { break }
                         }
-                    }
-                    if let chunk = parser.flush() {
-                        continuation.yield(chunk)
                     }
                     continuation.finish()
                 } catch {
@@ -406,7 +419,7 @@ public struct MultipartForm: Sendable {
 
     public mutating func appendFile(_ name: String, filename: String?, mimeType: String?, data: Data) {
         appendBoundary()
-        let fname = filename ?? "upload"
+        let fname = Self.escapeQuoted(filename ?? "upload")
         appendLine("Content-Disposition: form-data; name=\"\(name)\"; filename=\"\(fname)\"")
         appendLine("Content-Type: \(mimeType ?? "application/octet-stream")")
         appendLine("")
@@ -417,6 +430,22 @@ public struct MultipartForm: Sendable {
     public mutating func finalize() -> Data {
         body.append("--\(boundary)--\r\n".data(using: .utf8)!)
         return body
+    }
+
+    /// Escapes a quoted header parameter as `FormData` does, so it can neither
+    /// end the quotes nor start a new header line: `"` as `%22`, CR as `%0D`
+    /// and LF as `%0A`.
+    static func escapeQuoted(_ value: String) -> String {
+        var escaped = ""
+        for scalar in value.unicodeScalars {
+            switch scalar {
+            case "\"": escaped += "%22"
+            case "\r": escaped += "%0D"
+            case "\n": escaped += "%0A"
+            default: escaped.unicodeScalars.append(scalar)
+            }
+        }
+        return escaped
     }
 
     private mutating func appendBoundary() {

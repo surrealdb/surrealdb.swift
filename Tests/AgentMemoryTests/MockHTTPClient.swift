@@ -17,9 +17,26 @@ final class MockHTTPClient: HTTPClient, @unchecked Sendable {
         let status: Int
         let body: Data
         let headers: [String: String]
+        /// Thrown by `data(for:)` in place of a response, when set.
+        var error: (any Error)?
+        /// Holds `data(for:)` until the calling task is cancelled, then throws
+        /// `URLError(.cancelled)`, as `URLSession` does.
+        var hangs = false
 
         init(status: Int = 200, body: Data = Data(), headers: [String: String] = [:]) {
             self.status = status; self.body = body; self.headers = headers
+        }
+
+        static func failure(_ error: any Error) -> Response {
+            var response = Response()
+            response.error = error
+            return response
+        }
+
+        static var hang: Response {
+            var response = Response()
+            response.hangs = true
+            return response
         }
 
         static func json(_ object: Any, status: Int = 200, headers: [String: String] = [:]) -> Response {
@@ -72,6 +89,13 @@ final class MockHTTPClient: HTTPClient, @unchecked Sendable {
         }
         guard let next = next else {
             throw URLError(.cannotFindHost)
+        }
+        if let error = next.error {
+            throw error
+        }
+        if next.hangs {
+            try? await Task.sleep(nanoseconds: 60_000_000_000)
+            throw URLError(.cancelled)
         }
         let http = HTTPURLResponse(
             url: request.url!,

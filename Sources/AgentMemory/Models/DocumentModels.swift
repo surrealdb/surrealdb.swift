@@ -21,11 +21,9 @@ public struct Document: Sendable, Codable, Equatable {
     public let processingCompletedAt: String?
 }
 
-public struct DocumentPage: Sendable, Codable, Equatable {
+public struct DocumentPage: Sendable, Codable, Equatable, PagedResponse {
     public let documents: [Document]
-    public let page: Int
-    public let pageSize: Int
-    public let total: Int
+    public let page: PageMeta
 }
 
 public struct UploadResponse: Sendable, Codable, Equatable {
@@ -45,6 +43,8 @@ public struct UploadResponse: Sendable, Codable, Equatable {
 public struct UploadMetadata: Sendable, Codable, Equatable {
     public let title: String?
     public let source: String?
+    /// The document's media type. Uploads leave it unset: the `Content-Type`
+    /// of the file part declares it.
     public let mimeType: String?
     /// Scope selector in disjunctive normal form (an OR of AND-clauses).
     public let scopes: [[String]]?
@@ -52,11 +52,6 @@ public struct UploadMetadata: Sendable, Codable, Equatable {
     public init(title: String? = nil, source: String? = nil, mimeType: String? = nil, scopes: [[String]]? = nil) {
         self.title = title; self.source = source; self.mimeType = mimeType
         self.scopes = scopes
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case title, source, scopes
-        case mimeType = "mime_type"
     }
 
     var isEmpty: Bool {
@@ -77,11 +72,9 @@ public struct Chunk: Sendable, Codable, Equatable {
     public let tokenCount: Int?
 }
 
-public struct ChunkPage: Sendable, Codable, Equatable {
+public struct ChunkPage: Sendable, Codable, Equatable, PagedResponse {
     public let chunks: [Chunk]
-    public let page: Int
-    public let pageSize: Int
-    public let total: Int
+    public let page: PageMeta
 }
 
 // MARK: - Keywords
@@ -104,11 +97,9 @@ public struct Keyword: Sendable, Codable, Equatable {
     public let documentCount: Int
 }
 
-public struct KeywordPage: Sendable, Codable, Equatable {
+public struct KeywordPage: Sendable, Codable, Equatable, PagedResponse {
     public let keywords: [Keyword]
-    public let page: Int
-    public let pageSize: Int
-    public let total: Int
+    public let page: PageMeta
 }
 
 public struct KeywordDocument: Sendable, Codable, Equatable {

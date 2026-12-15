@@ -114,12 +114,13 @@ final class ParityTests: XCTestCase {
 
     func testKeysListAndRotate() async throws {
         let http = MockHTTPClient()
-        http.enqueue(.json([[
-            "id": "key:1", "name": "ci", "createdAt": "t", "grants": ["org/anneal": ["read"]]
-        ]]))
+        http.enqueue(.json([
+            "keys": [["id": "key:1", "name": "ci", "createdAt": "t", "grants": ["org/anneal": ["read"]]]],
+            "page": ["hasMore": false]
+        ]))
         let client = try makeClient(http)
         let keys = try await client.keys.list()
-        XCTAssertEqual(keys.first?.name, "ci")
+        XCTAssertEqual(keys.keys.first?.name, "ci")
 
         http.enqueue(.json(["id": "key:1", "key": "sp-key:1-rotated"]))
         let rotated = try await client.keys.rotate("key:1", ttlSeconds: 60)
@@ -161,6 +162,7 @@ final class ParityTests: XCTestCase {
         event: done
         data: {"sessionId":"session:1","traceId":"trace:1"}
 
+
         """
         let http = MockHTTPClient()
         http.enqueue(.text(sse))
@@ -188,10 +190,10 @@ final class ParityTests: XCTestCase {
         XCTAssertEqual(body["stream"] as? Bool, true)
     }
 
-    func testSSEParserDoneSentinel() {
+    func testSSEParserDoneSentinel() throws {
         var parser = SSEParser()
-        XCTAssertNil(parser.consume("data: [DONE]"))
-        let chunk = parser.consume("")
+        XCTAssertNil(try parser.consume("data: [DONE]"))
+        let chunk = try parser.consume("")
         XCTAssertEqual(chunk?.done, true)
     }
 

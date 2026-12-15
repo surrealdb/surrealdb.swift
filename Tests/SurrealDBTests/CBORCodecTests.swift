@@ -81,3 +81,25 @@ func cborCodec_decodesTopLevelLiveNotificationEnvelope() throws {
     #expect(event?.recordID == "live_person:test123")
     #expect(event?.queryID.uuidString.lowercased() == queryID)
 }
+
+@Test
+func cbor_refusesRecordIDKeysTheServerCantRead() throws {
+    func request(_ key: SurrealValue) -> RPCRequest {
+        RPCRequest(id: "1", method: "query", params: [.string("RETURN $v"), .object(["v": .recordID(SurrealRecordID(table: "a", id: key))])], session: nil, txn: nil)
+    }
+    let refused: [SurrealValue] = [
+        .bool(true), .double(1.5), .null, .none, .datetime(Date(timeIntervalSince1970: 0)), .decimal("1.5"),
+        .duration("1h"), .bytes(Data([1])), .set([.int(1)]), .table("t"), .geometry(.point([1, 2])),
+        .sized(.f32(1)), .sized(.u64(.max)), .range(SurrealRange(begin: .included(.double(1.5)), end: .unbounded)),
+    ]
+    for key in refused {
+        #expect(throws: EncodingError.self, "\(key)") { try CBORSurrealCodec.encode(request(key), dialect: .cbor2) }
+    }
+    let accepted: [SurrealValue] = [
+        .int(1), .string("x"), .uuid(UUID()), .array([.bool(true)]), .object(["k": .null]), .sized(.u8(1)),
+        .range(SurrealRange(1...2)), .range(SurrealRange(begin: .unbounded, end: .excluded(.string("z")))),
+    ]
+    for key in accepted {
+        _ = try CBORSurrealCodec.encode(request(key), dialect: .cbor2)
+    }
+}

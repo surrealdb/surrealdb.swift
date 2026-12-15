@@ -37,3 +37,10 @@ func client_liveQueryOnHTTPThrowsUnsupportedFeature() async throws {
         _ = try await client.live(SurrealDSL.live(EngineProbe.self))
     }
 }
+
+@Test
+func endpoint_lowercasesTheScheme() throws {
+    #expect(try Endpoint.normalizedRPCURL(from: "WS://127.0.0.1:8000").absoluteString == "ws://127.0.0.1:8000/rpc")
+    #expect(try Endpoint.normalizedRPCURL(from: "Https://db.example/x").absoluteString == "https://db.example/x/rpc")
+    #expect(Endpoint.asHTTP(try Endpoint.normalizedRPCURL(from: "WSS://db.example")).absoluteString == "https://db.example/rpc")
+}

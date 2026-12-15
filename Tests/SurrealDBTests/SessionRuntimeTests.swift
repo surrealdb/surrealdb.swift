@@ -25,7 +25,21 @@ private actor MockSessionEngine: LiveRPCEngine, SessionCapableRPCEngine {
     func connect() async throws {}
     func close() async {}
 
+    private var identity = 0
+    func connectionIdentity() async -> Int? { identity }
+    /// A new socket, which the core hears of only with `fireReconnect()`.
+    func replaceSocket() { identity += 1 }
+
+    func send(_ request: RPCRequest, session: SessionContext, onConnection identity: Int) async throws -> RPCResponseEnvelope {
+        guard identity == self.identity else { throw SurrealError.notConnected }
+        return try await send(request, session: session)
+    }
+
+    private var reconnectDuring: String?
+
     func failNext(_ method: String) { failingMethods.insert(method) }
+    /// Fires a reconnect while the next `method` request is in flight.
+    func reconnect(during method: String) { reconnectDuring = method }
     func holdResponses(for method: String) { heldMethods.insert(method) }
 
     func releaseResponses(for method: String) {
@@ -41,6 +55,11 @@ private actor MockSessionEngine: LiveRPCEngine, SessionCapableRPCEngine {
 
     func send(_ request: RPCRequest, session: SessionContext) async throws -> RPCResponseEnvelope {
         requests.append(.init(method: request.method, session: request.session, params: request.params))
+
+        if reconnectDuring == request.method {
+            reconnectDuring = nil
+            reconnectContinuation?.yield(())
+        }
 
         if heldMethods.contains(request.method) {
             await withCheckedContinuation { continuation in
@@ -67,6 +86,8 @@ private actor MockSessionEngine: LiveRPCEngine, SessionCapableRPCEngine {
             return RPCResponseEnvelope(id: request.id, action: nil, result: .array([row]), error: nil)
         case "sessions":
             return RPCResponseEnvelope(id: request.id, action: nil, result: .array(sessionsResult), error: nil)
+        case "begin":
+            return RPCResponseEnvelope(id: request.id, action: nil, result: .uuid(UUID()), error: nil)
         default:
             return RPCResponseEnvelope(id: request.id, action: nil, result: .null, error: nil)
         }
@@ -77,6 +98,7 @@ private actor MockSessionEngine: LiveRPCEngine, SessionCapableRPCEngine {
     }
 
     func closeLiveStream(for queryID: UUID) async {}
+    func moveLiveStream(from oldID: UUID, to newID: UUID) async {}
 
     func reconnectEvents() -> AsyncStream<Void> {
         reconnectContinuation?.finish()
@@ -176,15 +198,30 @@ func core_forkSessionReplicatesStateOntoNewSession() async throws {
     #expect(lastUse?.session == childID)
     #expect(lastAuthenticate?.session == childID)
 
-    // Variables were copied: they merge into the child's query bindings.
-    _ = try await core.queryRaw("RETURN $marker;", bindings: [:], session: child)
-    let query = await engine.lastRequest("query")
-    #expect(query?.session == childID)
-    if case .object(let bindings)? = query?.params?.last {
-        #expect(bindings["marker"] == .string("inherited"))
-    } else {
-        Issue.record("Expected query bindings object.")
-    }
+    // Variables were copied: the child gets its own server-side `let`.
+    let lastLet = await engine.lastRequest("let")
+    #expect(lastLet?.session == childID)
+    #expect(lastLet?.params == [.string("marker"), .string("inherited")])
+}
+
+@Test
+func core_closeForgetsTheSessionStateForTheNextConnect() async throws {
+    let engine = MockSessionEngine()
+    let core = SurrealClientCore(engine: engine, sessionContext: .init(namespace: "init_ns", database: "init_db"))
+    try await core.connect()
+    try await core.use(namespace: "ns", database: "db", session: nil)
+    try await core.authenticate("user-token", session: nil)
+    try await core.set("x", value: .int(9), session: nil)
+    let child = try await core.createSession(cloneFrom: nil)
+
+    await core.close()
+    try await core.connect()
+
+    let root = try await core.sessionContext(for: nil)
+    #expect(root.namespace == "init_ns" && root.database == "init_db")
+    #expect(root.accessToken == nil && root.variables.isEmpty)
+    #expect(!(await core.hasSession(child)))
+    #expect(await engine.lastRequest("use")?.params == [.string("init_ns"), .string("init_db")])
 }
 
 @Test
@@ -273,11 +310,13 @@ func core_reconnectReplayRestoresStateWithoutDeadlockingAndGatesCalls() async th
     )
     try await core.connect()
     try await waitUntil { await engine.hasSubscriber() }
+    // connect() applies the initial context: one use and one authenticate.
+    #expect(await engine.methods() == ["use", "authenticate"])
 
     // Park the replay's first RPC so we can observe the gate deterministically.
     await engine.holdResponses(for: "use")
     await engine.fireReconnect()
-    try await waitUntil { await engine.count(of: "use") == 1 }
+    try await waitUntil { await engine.count(of: "use") == 2 }
 
     // A call issued mid-replay must wait behind the replay, not race it.
     let query = Task {
@@ -295,7 +334,54 @@ func core_reconnectReplayRestoresStateWithoutDeadlockingAndGatesCalls() async th
     #expect(rows.count == 1)
 
     let methods = await engine.methods()
-    #expect(methods == ["use", "authenticate", "query"])
+    #expect(methods == ["use", "authenticate", "use", "authenticate", "query"])
+}
+
+@Test
+func core_aTokenRefusedAfterAReconnectFailsTheSessionsCallsUntilItAuthenticatesAgain() async throws {
+    let engine = MockSessionEngine()
+    let core = SurrealClientCore(engine: engine, sessionContext: SessionContext(accessToken: "token"))
+    try await core.connect()
+    try await waitUntil { await engine.hasSubscriber() }
+
+    await engine.failNext("authenticate")
+    await engine.fireReconnect()
+    try await waitUntil { await engine.count(of: "authenticate") == 2 }
+
+    // The server has signed the session out. Its calls say so instead of
+    // running as an anonymous user.
+    do {
+        _ = try await core.queryRaw("RETURN 1;", bindings: [:], session: nil)
+        Issue.record("Expected the server's refusal of the token")
+    } catch SurrealError.serverError(let refusal) {
+        #expect(refusal.message == "injected failure")
+    }
+    #expect(await engine.count(of: "query") == 0)
+    #expect(try await core.sessionContext(for: nil).accessToken == nil)
+
+    try await core.authenticate("fresh", session: nil)
+    #expect(try await core.queryRaw("RETURN 1;", bindings: [:], session: nil).count == 1)
+}
+
+@Test
+func core_noRequestReachesANewSocketBeforeItsReplay() async throws {
+    let engine = MockSessionEngine()
+    let core = SurrealClientCore(engine: engine, sessionContext: SessionContext(namespace: "ns", database: "db"))
+    try await core.connect()
+    try await waitUntil { await engine.hasSubscriber() }
+
+    // The socket is back, and the core has yet to hear of it: the server
+    // would run this query in no namespace at all.
+    await engine.replaceSocket()
+    await #expect(throws: SurrealError.self) {
+        _ = try await core.queryRaw("RETURN 1;", bindings: [:], session: nil)
+    }
+    #expect(await engine.count(of: "query") == 0)
+
+    await engine.fireReconnect()
+    try await waitUntil { await engine.count(of: "use") == 2 }
+    #expect(try await core.queryRaw("RETURN 1;", bindings: [:], session: nil).count == 1)
+    #expect(await engine.methods().suffix(2) == ["use", "query"])
 }
 
 @Test
@@ -318,4 +404,72 @@ func core_reconnectReplayReattachesForkedSessions() async throws {
     try await waitUntil { await engine.count(of: "use") == 2 }
     let lastUse = await engine.lastRequest("use")
     #expect(lastUse?.session == id.rawValue.uuidString)
+}
+
+@Test
+func core_callsWaitForConnectToApplyTheSession() async throws {
+    let engine = MockSessionEngine()
+    let core = SurrealClientCore(engine: engine, sessionContext: SessionContext(namespace: "ns", database: "db"))
+    await engine.holdResponses(for: "use")
+    let connecting = Task { try await core.connect() }
+    try await waitUntil { await engine.count(of: "use") == 1 }
+
+    // Sent now, the query would run in no namespace at all.
+    let query = Task { try await core.queryRaw("RETURN 1;", bindings: [:], session: nil) }
+    let session = Task { try await core.createSession(cloneFrom: nil) }
+    try? await Task.sleep(nanoseconds: 200_000_000)
+    #expect(await engine.count(of: "query") == 0)
+    #expect(await engine.count(of: "attach") == 0)
+
+    await engine.releaseResponses(for: "use")
+    try await connecting.value
+    #expect(try await withTimeout { try await query.value }.count == 1)
+    _ = try await withTimeout { try await session.value }
+    #expect(await engine.methods().first == "use")
+}
+
+@Test
+func core_aCallWaitingForConnectEndsWithTheRequestTimeout() async throws {
+    let engine = MockSessionEngine()
+    let core = SurrealClientCore(engine: engine, sessionContext: SessionContext(namespace: "ns", database: "db"), requestTimeout: 0.2)
+    await engine.holdResponses(for: "use")
+    let connecting = Task { try await core.connect() }
+    try await waitUntil { await engine.count(of: "use") == 1 }
+
+    do {
+        _ = try await core.queryRaw("RETURN 1;", bindings: [:], session: nil)
+        Issue.record("Expected the call to time out")
+    } catch SurrealError.timeout {}
+    #expect(await engine.count(of: "query") == 0)
+    await engine.releaseResponses(for: "use")
+    try await connecting.value
+}
+
+@Test
+func core_reconnectDuringConnectSetupIsReplayed() async throws {
+    let engine = MockSessionEngine()
+    let core = SurrealClientCore(engine: engine, sessionContext: SessionContext(namespace: "ns", database: "db"))
+    // The socket drops and comes back while connect() is still applying the
+    // session; the new socket needs it too.
+    await engine.reconnect(during: "use")
+    try await core.connect()
+    try await waitUntil { await engine.count(of: "use") == 2 }
+}
+
+@Test
+func core_beginCancelledInFlightCancelsTheTransaction() async throws {
+    let engine = MockSessionEngine()
+    let core = SurrealClientCore(engine: engine)
+    try await core.connect()
+
+    // The server opens the transaction, but the caller is cancelled before
+    // the reply arrives.
+    await engine.holdResponses(for: "begin")
+    let begin = Task { try await core.beginTransaction(session: nil) }
+    try await waitUntil { await engine.count(of: "begin") == 1 }
+    begin.cancel()
+    await engine.releaseResponses(for: "begin")
+
+    await #expect(throws: CancellationError.self) { _ = try await begin.value }
+    try await waitUntil { await engine.count(of: "cancel") == 1 }
 }

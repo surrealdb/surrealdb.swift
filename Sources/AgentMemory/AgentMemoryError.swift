@@ -9,6 +9,8 @@ public struct AgentMemoryError: Error, Sendable, Equatable {
         case validation
         case rateLimit
         case server
+        /// The server reported a failure part-way through a chat stream (status 0).
+        case stream
     }
 
     public let kind: Kind
@@ -46,6 +48,7 @@ public struct AgentMemoryError: Error, Sendable, Equatable {
     public var isValidation: Bool { kind == .validation }
     public var isRateLimit: Bool { kind == .rateLimit }
     public var isServer: Bool { kind == .server }
+    public var isStream: Bool { kind == .stream }
 }
 
 extension AgentMemoryError: LocalizedError {
@@ -94,7 +97,7 @@ enum AgentMemoryErrorFactory {
 
         var retryAfter: TimeInterval? = nil
         if kind == .rateLimit {
-            let raw = headers["Retry-After"] ?? headers["retry-after"]
+            let raw = headers.first { $0.key.caseInsensitiveCompare("Retry-After") == .orderedSame }?.value
             if let raw, let d = Double(raw) {
                 retryAfter = d
             }
@@ -109,6 +112,15 @@ enum AgentMemoryErrorFactory {
             instance: instance,
             extensions: extensions,
             retryAfter: retryAfter
+        )
+    }
+
+    static func timedOut(after seconds: TimeInterval) -> AgentMemoryError {
+        AgentMemoryError(
+            kind: .base,
+            status: 0,
+            title: "Request timed out",
+            detail: String(format: "Exceeded %.0fms", seconds * 1000)
         )
     }
 

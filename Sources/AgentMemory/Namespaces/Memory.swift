@@ -62,7 +62,8 @@ public struct MemoryNamespace: Sendable {
             method: "POST",
             path: "\(base)/query",
             jsonBody: data,
-            extraHeaders: delegationHeaders(onBehalfOf)
+            extraHeaders: delegationHeaders(onBehalfOf),
+            idempotent: true
         )
         return try await transport.decode(MemoryQueryResponse.self, from: respData)
     }
@@ -87,7 +88,8 @@ public struct MemoryNamespace: Sendable {
             method: "POST",
             path: "\(base)/context",
             jsonBody: data,
-            extraHeaders: delegationHeaders(onBehalfOf)
+            extraHeaders: delegationHeaders(onBehalfOf),
+            idempotent: true
         )
         return try await transport.decode(ContextResult.self, from: respData)
     }
@@ -270,7 +272,31 @@ public struct MemoryNamespace: Sendable {
         return try await transport.get("\(base)/inspect", query: q, extraHeaders: delegationHeaders(onBehalfOf), as: InspectResponse.self)
     }
 
+    /// Lists one page of audit rows for write and recall activity.
     public func audit(
+        principal: String? = nil,
+        key: String? = nil,
+        kind: String? = nil,
+        since: String? = nil,
+        until: String? = nil,
+        limit: Int? = nil,
+        cursor: String? = nil,
+        onBehalfOf: String? = nil
+    ) async throws -> AuditResponse {
+        let q = QueryItems.from([
+            ("principal", principal),
+            ("key", key),
+            ("kind", kind),
+            ("since", since),
+            ("until", until),
+            ("limit", limit),
+            ("cursor", cursor)
+        ])
+        return try await transport.get("\(base)/audit", query: q, extraHeaders: delegationHeaders(onBehalfOf), as: AuditResponse.self)
+    }
+
+    /// Every matching audit row, following `page.nextCursor` to the last page.
+    public func auditAll(
         principal: String? = nil,
         key: String? = nil,
         kind: String? = nil,
@@ -279,16 +305,18 @@ public struct MemoryNamespace: Sendable {
         limit: Int? = nil,
         onBehalfOf: String? = nil
     ) async throws -> [AuditRow] {
-        let q = QueryItems.from([
-            ("principal", principal),
-            ("key", key),
-            ("kind", kind),
-            ("since", since),
-            ("until", until),
-            ("limit", limit)
-        ])
-        let resp = try await transport.get("\(base)/audit", query: q, extraHeaders: delegationHeaders(onBehalfOf), as: AuditResponse.self)
-        return resp.rows
+        try await collectPages("rows", rows: \.rows) { cursor in
+            try await audit(
+                principal: principal,
+                key: key,
+                kind: kind,
+                since: since,
+                until: until,
+                limit: limit,
+                cursor: cursor,
+                onBehalfOf: onBehalfOf
+            )
+        }
     }
 }
 
@@ -342,9 +370,17 @@ public struct AgentMemorySession: Sendable {
         try await transport.delete(base, extraHeaders: delegationHeaders(onBehalfOf))
     }
 
-    public func turns(onBehalfOf: String? = nil) async throws -> [Turn] {
-        let resp = try await transport.get("\(base)/turns", extraHeaders: delegationHeaders(onBehalfOf), as: TurnListResponse.self)
-        return resp.turns
+    /// Lists one page of the turns recorded in this session, oldest first.
+    public func turns(limit: Int? = nil, cursor: String? = nil, count: Bool? = nil, onBehalfOf: String? = nil) async throws -> TurnListResponse {
+        let q = QueryItems.from([("limit", limit), ("cursor", cursor), ("count", count)])
+        return try await transport.get("\(base)/turns", query: q, extraHeaders: delegationHeaders(onBehalfOf), as: TurnListResponse.self)
+    }
+
+    /// Every turn in this session, following `page.nextCursor` to the last page.
+    public func allTurns(limit: Int? = nil, onBehalfOf: String? = nil) async throws -> [Turn] {
+        try await collectPages("turns", rows: \.turns) { cursor in
+            try await turns(limit: limit, cursor: cursor, onBehalfOf: onBehalfOf)
+        }
     }
 
     public func context(_ query: String, onBehalfOf: String? = nil) async throws -> SessionContextResult {
@@ -354,7 +390,8 @@ public struct AgentMemorySession: Sendable {
             method: "POST",
             path: "\(base)/context",
             jsonBody: data,
-            extraHeaders: delegationHeaders(onBehalfOf)
+            extraHeaders: delegationHeaders(onBehalfOf),
+            idempotent: true
         )
         return try await transport.decode(SessionContextResult.self, from: respData)
     }
@@ -485,10 +522,23 @@ public struct EntitiesNamespace: Sendable {
         self.base = "\(Paths.endUserBase(contextId))/entities"
     }
 
-    public func list(type: String? = nil, onBehalfOf: String? = nil) async throws -> [EntityDetail] {
-        let qi = QueryItems.from([("type", type)])
-        let resp = try await transport.get(base, query: qi, extraHeaders: delegationHeaders(onBehalfOf), as: EntityListResponse.self)
-        return resp.entities
+    /// Lists one page of entities, optionally of one type.
+    public func list(
+        type: String? = nil,
+        limit: Int? = nil,
+        cursor: String? = nil,
+        count: Bool? = nil,
+        onBehalfOf: String? = nil
+    ) async throws -> EntityListResponse {
+        let qi = QueryItems.from([("type", type), ("limit", limit), ("cursor", cursor), ("count", count)])
+        return try await transport.get(base, query: qi, extraHeaders: delegationHeaders(onBehalfOf), as: EntityListResponse.self)
+    }
+
+    /// Every matching entity, following `page.nextCursor` to the last page.
+    public func listAll(type: String? = nil, limit: Int? = nil, onBehalfOf: String? = nil) async throws -> [EntityDetail] {
+        try await collectPages("entities", rows: \.entities) { cursor in
+            try await list(type: type, limit: limit, cursor: cursor, onBehalfOf: onBehalfOf)
+        }
     }
 
     public func get(type: String, name: String, onBehalfOf: String? = nil) async throws -> EntityView {
@@ -555,10 +605,17 @@ public struct TracesNamespace: Sendable {
         self.base = "\(Paths.endUserBase(contextId))/traces"
     }
 
-    public func list(limit: Int? = nil, onBehalfOf: String? = nil) async throws -> [TraceRecord] {
-        let qi = QueryItems.from([("limit", limit)])
-        let resp = try await transport.get(base, query: qi, extraHeaders: delegationHeaders(onBehalfOf), as: TraceListResponse.self)
-        return resp.traces
+    /// Lists one page of trace records, newest first.
+    public func list(limit: Int? = nil, cursor: String? = nil, count: Bool? = nil, onBehalfOf: String? = nil) async throws -> TraceListResponse {
+        let qi = QueryItems.from([("limit", limit), ("cursor", cursor), ("count", count)])
+        return try await transport.get(base, query: qi, extraHeaders: delegationHeaders(onBehalfOf), as: TraceListResponse.self)
+    }
+
+    /// Every trace record, following `page.nextCursor` to the last page.
+    public func listAll(limit: Int? = nil, onBehalfOf: String? = nil) async throws -> [TraceRecord] {
+        try await collectPages("traces", rows: \.traces) { cursor in
+            try await list(limit: limit, cursor: cursor, onBehalfOf: onBehalfOf)
+        }
     }
 
     public func get(_ traceId: String, onBehalfOf: String? = nil) async throws -> TraceRecord {

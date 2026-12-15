@@ -31,6 +31,17 @@ public enum SurrealError: Error, Sendable {
     case queryErrors([QueryErrorDetail])
     case timeout
     case invalidSession(SessionID)
+    /// The server's version is outside the range this SDK supports. Turn off
+    /// `SurrealClientOptions.checkServerVersion` to connect anyway.
+    case unsupportedServerVersion(version: String, supported: String)
+    /// Some statements in an import failed. The import isn't transactional:
+    /// every statement not listed here was applied. `index` counts the
+    /// failures, not the statements in the dump.
+    case importFailed([QueryErrorDetail])
+    /// The client refused to send a query that wouldn't do what was asked,
+    /// such as a `COMMIT` inside `transaction { }`, or a function name given
+    /// to `run` that isn't one.
+    case invalidQuery(String)
 
     public var message: String {
         switch self {
@@ -65,12 +76,22 @@ public enum SurrealError: Error, Sendable {
             return "The request timed out."
         case .invalidSession(let id):
             return "No such session: \(id)."
+        case .unsupportedServerVersion(let version, let supported):
+            return "SurrealDB \(version) is not supported; this SDK supports \(supported)."
+        case .importFailed(let errors):
+            let first = errors.first.map { ": \($0.message)" } ?? ""
+            return "\(errors.count) statement(s) in the import failed\(first)"
+        case .invalidQuery(let reason):
+            return "Invalid query: \(reason)"
         }
     }
 
+    /// Whether the failure may pass if the request is sent again. Not a
+    /// timeout: the server may have applied the request, so sending a write
+    /// again could apply it twice.
     public var isTransient: Bool {
         switch self {
-        case .timeout, .connectionLost:
+        case .connectionLost:
             return true
         case .httpError(let code, _):
             return code == 429 || code == 503 || code == 504
@@ -91,6 +112,16 @@ public enum SurrealError: Error, Sendable {
             return nil
         }
         return payload.typedKind
+    }
+
+    /// True if the server rejected the request because the auth token has
+    /// expired, over either transport.
+    public var isTokenExpired: Bool {
+        if serverErrorKind?.isTokenExpired == true { return true }
+        if case .httpError(401, let body) = self {
+            return body.localizedCaseInsensitiveContains("token has expired")
+        }
+        return false
     }
 }
 
@@ -127,9 +158,11 @@ extension SurrealError: LocalizedError {
         case .serverError(let obj) where obj.typedKind.isTransactionConflict:
             return "Safe to retry: a concurrent transaction modified the same data."
         case .timeout:
-            return "Retry the operation or increase requestTimeout in SurrealClientOptions."
+            return "The server may still have applied the request: check before sending a write again. To wait longer, increase requestTimeout in SurrealClientOptions."
         case .invalidSession:
             return "The session was closed or never existed; create a new one via newSession()/forkSession()."
+        case .unsupportedServerVersion:
+            return "Use a supported server version, or set checkServerVersion to false in SurrealClientOptions."
         default:
             return nil
         }

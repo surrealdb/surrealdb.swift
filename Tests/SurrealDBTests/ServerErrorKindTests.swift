@@ -227,7 +227,7 @@ func serverErrorKind_queryTimedOut_carriesDuration() throws {
         "code": -32004,
         "message": "Query timed out",
         "kind": "Query",
-        "details": { "kind": "TimedOut", "details": { "duration": { "secs": 30, "nanos": 0 } } }
+        "details": { "kind": "TimedOut", "details": { "duration": "1m30s500ms" } }
       }
     }
     """
@@ -241,9 +241,9 @@ func serverErrorKind_queryTimedOut_carriesDuration() throws {
         Issue.record("Expected .query(.timedOut), got \(kind)")
         return
     }
-    #expect(duration.seconds == 30)
-    #expect(duration.nanoseconds == 0)
-    #expect(duration.timeInterval == 30)
+    #expect(duration.seconds == 90)
+    #expect(duration.nanoseconds == 500_000_000)
+    #expect(duration.timeInterval == 90.5)
 }
 
 @Test
