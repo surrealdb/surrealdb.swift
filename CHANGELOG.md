@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [2.0.0]
 ### Changed
 - A Swift `Set` is sent as a SurrealDB set rather than an array, as the JavaScript SDK sends a `Set`, so a schemaless field stores a set. A field defined `TYPE array<T>` refuses a set: define it `set<T>`, or make the property an `Array`. The JSON wire still writes a set as an array.
 - `api(_:)` calls the endpoint through the server's HTTP `/api/:ns/:db/:path` route, as the JS SDK does, rather than with `api::invoke` in a query, so a guest or record user who may not run queries can call an endpoint that allows them. Over that route the endpoint gets its body as bytes and must return bytes or text: read and write CBOR or JSON with the `api::req::body` and `api::res::body` middleware. The body is sent as CBOR unless the headers give another `Content-Type`, the response body is read by its own `Content-Type`, and a redirect is returned rather than followed. `api(_:)` throws `SurrealError.invalidQuery` when no namespace and database are selected.
@@ -136,4 +138,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `QueryErrorDetail` was silently dropping `kind` for per-statement query failures; it now carries `kind` and exposes `.typedKind` (#5).
 - JSON wire codec was silently dropping the `session`/`txn` fields the CBOR codec already carried (#6).
 
-[Unreleased]: https://github.com/surrealdb/surrealdb.swift/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/surrealdb/surrealdb.swift/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/surrealdb/surrealdb.swift/compare/v1.0.0-alpha.2...v2.0.0
